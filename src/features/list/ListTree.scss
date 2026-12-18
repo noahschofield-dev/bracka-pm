@@ -1,0 +1,109 @@
+@use '../../styles/tokens' as *;
+
+// Overrides for Syncfusion's TreeGrid so the issue list matches the rest of the app.
+// Everything is scoped under .list-tree to beat the theme's specificity and avoid leaking.
+.list-tree {
+  height: 100%;
+  min-height: 0;
+
+  .e-treegrid {
+    border: 1px solid $color-border;
+    border-radius: $radius-md;
+    background: $color-bg;
+    font-family: $font-family-base;
+    font-size: $font-size-base;
+    color: $color-text;
+  }
+
+  // ---- Header
+  .e-treegrid .e-gridheader {
+    border-bottom: 1px solid $color-border;
+    background: $color-surface;
+  }
+
+  .e-treegrid .e-headercell {
+    height: $list-row-height;
+    padding: 0 $space-3;
+    background: $color-surface;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: $color-text-muted;
+  }
+
+  // ---- Rows: every row is exactly one height (virtualization needs that), long text is ellipsized.
+  .e-treegrid .e-row {
+    height: $list-row-height;
+
+    td.e-rowcell {
+      height: $list-row-height;
+      padding: 0 $space-3;
+      overflow: hidden;
+      border-color: $color-border;
+      line-height: $list-row-height - 2px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    &:hover td.e-rowcell {
+      background: $color-gray-50;
+    }
+
+    &.e-active td.e-rowcell {
+      background: $color-primary-tint;
+    }
+
+    // Shown only because a descendant matches.
+    &.is-context-row td.e-rowcell {
+      color: $color-text-muted;
+    }
+  }
+
+  // ---- The expander sits in the Summary cell.
+  .e-treegrid .e-treecolumn-container {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    min-width: 0;
+
+    .e-treegridcollapse,
+    .e-treegridexpand {
+      flex: none;
+      color: $color-text-muted;
+      cursor: pointer;
+    }
+  }
+
+  // ---- Keyboard focus is visible on the focused cell.
+  .e-treegrid td.e-rowcell.e-focused,
+  .e-treegrid td.e-rowcell:focus-visible {
+    outline: 2px solid $color-primary;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+
+  // ---- Drag and drop indicators.
+  .e-treegrid .e-droptop td,
+  .e-treegrid .e-dropbottom td {
+    border-color: $color-primary;
+  }
+
+  // While the pointer is over a target the hierarchy rules refuse.
+  &.is-drop-invalid {
+    cursor: not-allowed;
+
+    .e-treegrid .e-droptop td,
+    .e-treegrid .e-dropbottom td,
+    .e-treegrid .e-childborder {
+      border-color: $color-error;
+    }
+
+    .e-treegrid .e-childborder {
+      background: $color-error-tint;
+    }
+  }
+
+  // Quick-add rows read as part of the list, not as data.
+  .e-treegrid .e-row.is-add-row td.e-rowcell {
+    background: transparent;
+  }
+}

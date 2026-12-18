@@ -1,0 +1,12 @@
+@use '../../styles/tokens' as *;
+
+.priority-icon {
+  display: inline-flex;
+  align-items: center;
+
+  &--highest { color: $color-priority-highest; }
+  &--high { color: $color-priority-high; }
+  &--medium { color: $color-priority-medium; }
+  &--low { color: $color-priority-low; }
+  &--lowest { color: $color-priority-lowest; }
+}

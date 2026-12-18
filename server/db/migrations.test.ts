@@ -166,3 +166,40 @@ describe('migrations 0002 to 0004', () => {
     expect((await c.query(`SELECT count(*)::int AS n FROM issue`)).rows[0].n).toBe(0)
   }, 60_000)
 })
+
+describe('migrations 0005 and 0006', () => {
+  it('E31: existing issues keep their data and get the new defaults and reporter backfill', async () => {
+    const c = await reset()
+    const tags = journal.entries.map((e) => e.tag)
+    const split = tags.indexOf('0005_premium_wild_pack')
+    expect(split).toBe(5)
+    await applyRange(c, 0, split)
+
+    await c.query(
+      `INSERT INTO "user" ("id","name","email","email_verified","created_at","updated_at") VALUES ('u1','Real User','real@example.com',true,now(),now())`,
+    )
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    await c.query(
+      `INSERT INTO "issue" ("title","description","status","type_id","rank","created_by","created_at","updated_at") VALUES
+        ('First', null, 'todo', $1, 'a0', null, '2025-01-01T10:00:00Z', '2025-01-02T10:00:00Z'),
+        ('Second', '<b>text</b>', 'in_progress', $1, 'a1', 'u1', '2025-02-01T10:00:00Z', '2025-02-03T10:00:00Z')`,
+      [typeId],
+    )
+    const cols = `id, number, title, description, status, type_id, parent_id, rank, created_by, created_at, updated_at`
+    const before = (await c.query(`SELECT ${cols} FROM issue ORDER BY number`)).rows
+
+    await applyRange(c, split, journal.entries.length)
+
+    expect((await c.query(`SELECT ${cols} FROM issue ORDER BY number`)).rows).toEqual(before)
+    const added = (
+      await c.query(
+        `SELECT number, priority, description_format, reporter_id, assignee_id, start_date, due_date, estimate FROM issue ORDER BY number`,
+      )
+    ).rows
+    expect(added).toEqual([
+      { number: 1, priority: 'medium', description_format: 'text', reporter_id: null, assignee_id: null, start_date: null, due_date: null, estimate: null },
+      { number: 2, priority: 'medium', description_format: 'text', reporter_id: 'u1', assignee_id: null, start_date: null, due_date: null, estimate: null },
+    ])
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue_label`)).rows[0].n).toBe(0)
+  }, 60_000)
+})

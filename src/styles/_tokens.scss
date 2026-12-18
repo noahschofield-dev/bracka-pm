@@ -56,3 +56,17 @@ $radius-lg: 1rem;
 $header-height: 50px;
 $sidenav-width: 200px;
 $layout-gutter: 16px;
+
+// Issue priority colors
+$color-priority-highest: #b91c1c;
+$color-priority-high: #ea580c;
+$color-priority-medium: #d97706;
+$color-priority-low: #2563eb;
+$color-priority-lowest: #0284c7;
+
+// User avatar (initials)
+$avatar-bg: $color-primary-tint;
+$avatar-text: $color-primary;
+
+// Issue list (fixed: row virtualization needs every row to be the same height)
+$list-row-height: 40px;

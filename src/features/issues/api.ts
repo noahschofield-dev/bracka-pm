@@ -1,41 +1,33 @@
-import type { Issue, IssueStatus } from '../../../shared/issue.ts'
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-  })
-
-  if (res.status === 401) {
-    // Session expired or signed out in another tab.
-    window.location.assign('/login')
-    throw new Error('Please sign in again')
-  }
-
-  const body = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(body?.error ?? `Request failed (${res.status})`)
-  return body as T
-}
+import type { BulkIssueUpdate, Issue, IssueUpdate, MoveIssueBody, NewIssue } from '../../../shared/issue.ts'
+import { apiRequest } from '../../lib/api'
 
 export async function listIssues(): Promise<Issue[]> {
-  return (await request<{ issues: Issue[] }>('/api/issues')).issues
-}
-
-export interface NewIssue {
-  title: string
-  description?: string
-  status?: IssueStatus
+  return (await apiRequest<{ issues: Issue[] }>('/api/issues')).issues
 }
 
 export async function createIssue(input: NewIssue): Promise<Issue> {
   const body = JSON.stringify(input)
-  return (await request<{ issue: Issue }>('/api/issues', { method: 'POST', body })).issue
+  return (await apiRequest<{ issue: Issue }>('/api/issues', { method: 'POST', body })).issue
 }
 
-export async function updateIssue(
-  id: string,
-  changes: Partial<Pick<Issue, 'title' | 'description' | 'status'>>,
-): Promise<Issue> {
+export async function updateIssue(id: string, changes: IssueUpdate): Promise<Issue> {
   const body = JSON.stringify(changes)
-  return (await request<{ issue: Issue }>(`/api/issues/${id}`, { method: 'PATCH', body })).issue
+  return (await apiRequest<{ issue: Issue }>(`/api/issues/${id}`, { method: 'PATCH', body })).issue
+}
+
+/** Every label used so far, for suggestions. */
+export async function listLabels(): Promise<string[]> {
+  return (await apiRequest<{ labels: string[] }>('/api/labels')).labels
+}
+
+/** Re-parents and/or reorders an issue (the server checks the hierarchy rules). */
+export async function moveIssue(id: string, body: MoveIssueBody): Promise<Issue> {
+  return (await apiRequest<{ issue: Issue }>(`/api/issues/${id}/move`, { method: 'POST', body: JSON.stringify(body) }))
+    .issue
+}
+
+/** Changes several issues at once, all or nothing. Returns the changed issues in rank order. */
+export async function bulkUpdateIssues(input: BulkIssueUpdate): Promise<Issue[]> {
+  return (await apiRequest<{ issues: Issue[] }>('/api/issues/bulk', { method: 'POST', body: JSON.stringify(input) }))
+    .issues
 }

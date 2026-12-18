@@ -155,6 +155,13 @@ export function typesOnLevelBelow(h: Hierarchy, typeId: string): IssueType[] {
   return h.levels[found.levelIndex + 1]?.types ?? []
 }
 
+/** The types an issue of `typeId` could have as a parent (the level above). Empty for top-level. */
+export function typesOnLevelAbove(h: Hierarchy, typeId: string): IssueType[] {
+  const found = findType(h, typeId)
+  if (!found || found.levelIndex === 0) return []
+  return h.levels[found.levelIndex - 1]?.types ?? []
+}
+
 export function defaultType(h: Hierarchy): IssueType | null {
   for (const level of h.levels) {
     const type = level.types.find((t) => t.isDefault)

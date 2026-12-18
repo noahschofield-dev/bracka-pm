@@ -1,4 +1,4 @@
-import { HouseIcon, FoldersIcon, TreeStructureIcon } from '@phosphor-icons/react'
+import { HouseIcon, FoldersIcon, ListBulletsIcon, TreeStructureIcon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 
 export interface SideNavItem {
@@ -11,5 +11,6 @@ export interface SideNavItem {
 export const sideNavItems: SideNavItem[] = [
   { title: 'HOME', icon: <HouseIcon size={20} />, link: '/' },
   { title: 'BOARDS', icon: <FoldersIcon size={20} />, link: '/boards' },
+  { title: 'LIST', icon: <ListBulletsIcon size={20} />, link: '/list' },
   { title: 'HIERARCHY', icon: <TreeStructureIcon size={20} />, link: '/settings/issue-hierarchy' },
 ]

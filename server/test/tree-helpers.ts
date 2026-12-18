@@ -1,6 +1,6 @@
 // Small helpers for the hierarchy and tree tests (synthetic data only).
 import type { Hierarchy } from '../../shared/hierarchy.ts'
-import type { Issue } from '../../shared/issue.ts'
+import type { Issue, NewIssue } from '../../shared/issue.ts'
 import { api, body } from './helpers.ts'
 
 export type ErrBody = {
@@ -20,7 +20,7 @@ export async function getHierarchy(cookie: string): Promise<Hierarchy> {
 
 export async function createIssue(
   cookie: string,
-  payload: { title: string; typeId?: string; parentId?: string; status?: string },
+  payload: NewIssue,
 ): Promise<Issue> {
   const res = await api('/api/issues', { ...send('POST', payload), cookie })
   if (res.status !== 201) throw new Error(`create failed: ${res.status} ${await res.text()}`)

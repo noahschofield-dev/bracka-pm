@@ -236,21 +236,21 @@ describe('E39-E41: reads and roll-ups', () => {
 
     const all = await listIssues(cookie)
     const byTitle = Object.fromEntries(all.map((i) => [i.title, i]))
-    expect(byTitle['Epic'].rollup).toEqual({ done: 2, total: 4 })
-    expect(byTitle['Done story'].rollup).toEqual({ done: 1, total: 2 })
+    expect(byTitle['Epic'].rollup).toEqual({ done: 2, total: 4, estimate: null })
+    expect(byTitle['Done story'].rollup).toEqual({ done: 1, total: 2, estimate: null })
     expect(byTitle['Open story'].rollup).toBeNull()
     expect(byTitle['S1'].rollup).toBeNull()
     expect(s1.rollup).toBeNull()
 
     const kids = await children(cookie, epic.id)
-    expect(kids.find((i) => i.title === 'Done story')!.rollup).toEqual({ done: 1, total: 2 })
+    expect(kids.find((i) => i.title === 'Done story')!.rollup).toEqual({ done: 1, total: 2, estimate: null })
     const sub = byTitle['S2']
     const anc = await get(cookie, `/api/issues/${sub.id}/ancestors`)
-    expect(anc.map((i) => i.rollup)).toEqual([{ done: 2, total: 4 }, { done: 1, total: 2 }])
+    expect(anc.map((i) => i.rollup)).toEqual([{ done: 2, total: 4, estimate: null }, { done: 1, total: 2, estimate: null }])
 
     // Single-issue responses carry the rollup too.
     const patched = await api(`/api/issues/${epic.id}`, { ...send('PATCH', { title: 'Epic!' }), cookie })
-    expect((await body<IssueRes>(patched)).issue.rollup).toEqual({ done: 2, total: 4 })
+    expect((await body<IssueRes>(patched)).issue.rollup).toEqual({ done: 2, total: 4, estimate: null })
   })
 })
 
@@ -284,7 +284,7 @@ describe('E42: a 6-level hierarchy', () => {
     const anc = await get(cookie, `/api/issues/${leaf.id}/ancestors`)
     expect(anc.map((i) => i.id)).toEqual(chain.slice(0, 5).map((i) => i.id))
     const rootNow = (await listIssues(cookie)).find((i) => i.id === root.id)!
-    expect(rootNow.rollup).toEqual({ done: 0, total: 5 })
+    expect(rootNow.rollup).toEqual({ done: 0, total: 5, estimate: null })
 
     const res = await move(cookie, leaf.id, { parentId: root.id })
     expect(res.status).toBe(400)
