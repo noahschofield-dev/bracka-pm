@@ -67,3 +67,6 @@ $color-priority-lowest: #0284c7;
 // User avatar (initials)
 $avatar-bg: $color-primary-tint;
 $avatar-text: $color-primary;
+
+// Issue list (fixed: row virtualization needs every row to be the same height)
+$list-row-height: 40px;

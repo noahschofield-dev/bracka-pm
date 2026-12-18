@@ -1,7 +1,8 @@
 // Small helpers for the issue fields added in phase 2: users, dates and labels.
-import { asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { LABELS_PER_ISSUE_MAX } from '../../shared/issue.ts'
 import { db } from '../db/index.ts'
-import { issueLabel, label, user } from '../db/schema.ts'
+import { issue, issueLabel, label, user } from '../db/schema.ts'
 import { HierarchyRuleError } from '../hierarchy/rules.ts'
 import type { Executor } from '../hierarchy/queries.ts'
 
@@ -51,15 +52,16 @@ export function normalizeLabels(names: string[]): string[] {
 
 const labelOrder = [sql`lower(${label.name})`, asc(label.name)] as const
 
-/** Replaces an issue's labels. Run inside the caller's transaction. */
-export async function setIssueLabels(executor: Executor, issueId: string, names: string[]): Promise<void> {
+/**
+ * Makes sure every named label exists and returns the ids of all of them. Missing labels are
+ * inserted in sorted order so concurrent writers take their row locks in the same order.
+ */
+export async function ensureLabels(executor: Executor, names: string[]): Promise<string[]> {
   const normalized = normalizeLabels(names)
-  await executor.delete(issueLabel).where(eq(issueLabel.issueId, issueId))
-  if (normalized.length === 0) return
+  if (normalized.length === 0) return []
   const keys = normalized.map((n) => n.toLowerCase())
   await executor
     .insert(label)
-    // Sorted so concurrent writers take the row locks in the same order (no deadlocks).
     .values(
       [...normalized]
         .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1))
@@ -67,7 +69,56 @@ export async function setIssueLabels(executor: Executor, issueId: string, names:
     )
     .onConflictDoNothing({ target: label.nameKey })
   const rows = await executor.select({ id: label.id }).from(label).where(inArray(label.nameKey, keys))
-  await executor.insert(issueLabel).values(rows.map((r) => ({ issueId, labelId: r.id })))
+  return rows.map((r) => r.id)
+}
+
+/** Replaces an issue's labels. Run inside the caller's transaction. */
+export async function setIssueLabels(executor: Executor, issueId: string, names: string[]): Promise<void> {
+  await executor.delete(issueLabel).where(eq(issueLabel.issueId, issueId))
+  const labelIds = await ensureLabels(executor, names)
+  if (labelIds.length === 0) return
+  await executor.insert(issueLabel).values(labelIds.map((labelId) => ({ issueId, labelId })))
+}
+
+/** Adds labels to every given issue in one insert. Pairs that already exist are left alone. */
+export async function addLabelsToIssues(executor: Executor, issueIds: string[], names: string[]): Promise<void> {
+  if (issueIds.length === 0) return
+  const labelIds = await ensureLabels(executor, names)
+  if (labelIds.length === 0) return
+  await executor
+    .insert(issueLabel)
+    .values(issueIds.flatMap((issueId) => labelIds.map((labelId) => ({ issueId, labelId }))))
+    .onConflictDoNothing()
+}
+
+/** Removes labels (matched case-insensitively) from every given issue in one delete. */
+export async function removeLabelsFromIssues(executor: Executor, issueIds: string[], names: string[]): Promise<void> {
+  const keys = normalizeLabels(names).map((n) => n.toLowerCase())
+  if (issueIds.length === 0 || keys.length === 0) return
+  await executor
+    .delete(issueLabel)
+    .where(
+      and(
+        inArray(issueLabel.issueId, issueIds),
+        inArray(issueLabel.labelId, executor.select({ id: label.id }).from(label).where(inArray(label.nameKey, keys))),
+      ),
+    )
+}
+
+/** The issues (among `issueIds`) that have more than LABELS_PER_ISSUE_MAX labels, by number. */
+export async function issuesOverLabelLimit(
+  executor: Executor,
+  issueIds: string[],
+): Promise<{ id: string; number: number }[]> {
+  if (issueIds.length === 0) return []
+  return executor
+    .select({ id: issue.id, number: issue.number })
+    .from(issueLabel)
+    .innerJoin(issue, eq(issue.id, issueLabel.issueId))
+    .where(inArray(issueLabel.issueId, issueIds))
+    .groupBy(issue.id, issue.number)
+    .having(sql`count(*) > ${LABELS_PER_ISSUE_MAX}`)
+    .orderBy(asc(issue.number))
 }
 
 /** Label names per issue, sorted case-insensitively. Issues without labels are absent. */

@@ -179,3 +179,33 @@ export function DescriptionEditor({
     />
   )
 }
+
+/** A native `<select multiple>`. Every change reports the full list of chosen values. */
+export function MultiOptionSelect<T extends string>({
+  id,
+  options,
+  value,
+  onChange,
+  disabled,
+}: Common & {
+  options: { value: T; label: string; icon?: ReactNode }[]
+  value: T[]
+  onChange: (v: T[]) => void
+  placeholder: string
+}) {
+  return (
+    <select
+      id={id}
+      multiple
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(Array.from(e.target.selectedOptions, (o) => o.value as T))}
+    >
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  )
+}

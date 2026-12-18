@@ -1,7 +1,8 @@
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
+  BULK_ISSUES_MAX,
   DEFAULT_PRIORITY,
   ESTIMATE_MAX,
   ISSUE_PRIORITIES,
@@ -9,6 +10,7 @@ import {
   ISSUE_TITLE_MAX,
   LABELS_PER_ISSUE_MAX,
   LABEL_NAME_MAX,
+  issueKey,
   type Issue,
   type IssueRollup,
 } from '../../shared/issue.ts'
@@ -31,8 +33,13 @@ import { normalizeDescription } from '../issues/description.ts'
 import {
   DATE_ORDER_MESSAGE,
   assertDateOrder,
+  IssueFieldError,
+  addLabelsToIssues,
   assertUserExists,
   getLabelsByIssue,
+  issuesOverLabelLimit,
+  normalizeLabels,
+  removeLabelsFromIssues,
   setIssueLabels,
 } from '../issues/fields.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
@@ -116,6 +123,28 @@ const moveBody = z
   .refine(
     (body) => body.parentId !== undefined || body.beforeId !== undefined || body.afterId !== undefined,
     'Nothing to move',
+  )
+
+const bulkBody = z
+  .object({
+    ids: z
+      .array(z.uuid('Invalid issue id'), 'Select at least one issue')
+      .min(1, 'Select at least one issue')
+      .max(BULK_ISSUES_MAX, `You can change at most ${BULK_ISSUES_MAX} issues at once`),
+    status: z.enum(ISSUE_STATUSES, 'Unknown status').optional(),
+    assigneeId: userIdSchema.nullable().optional(),
+    priority: prioritySchema.optional(),
+    addLabels: labelsSchema.optional(),
+    removeLabels: labelsSchema.optional(),
+  })
+  .refine(
+    (body) =>
+      body.status !== undefined ||
+      body.assigneeId !== undefined ||
+      body.priority !== undefined ||
+      (body.addLabels?.length ?? 0) > 0 ||
+      (body.removeLabels?.length ?? 0) > 0,
+    'Nothing to update',
   )
 
 type IssueRow = typeof issue.$inferSelect
@@ -203,6 +232,65 @@ export const issuesRoutes = new Hono<AuthEnv>()
         return row
       })
       return c.json({ issue: await withExtras(created) }, 201)
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Change several issues at once (status, assignee, priority, add/remove labels). All or nothing.
+  // Registered before /:id routes so "bulk" is never read as an id.
+  .post('/bulk', async (c) => {
+    const parsed = bulkBody.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return validationErrorResponse(c, parsed.error)
+    const { status, assigneeId, priority, addLabels = [], removeLabels = [] } = parsed.data
+    const ids = [...new Set(parsed.data.ids)]
+
+    const addKeys = new Set(normalizeLabels(addLabels).map((name) => name.toLowerCase()))
+    if (normalizeLabels(removeLabels).some((name) => addKeys.has(name.toLowerCase()))) {
+      return c.json({ error: "A label can't be added and removed at once", field: 'removeLabels' }, 400)
+    }
+
+    try {
+      await db.transaction(async (tx) => {
+        // Lock in id order so two overlapping bulk edits can't deadlock.
+        const locked = await tx
+          .select({ id: issue.id })
+          .from(issue)
+          .where(inArray(issue.id, ids))
+          .orderBy(asc(issue.id))
+          .for('update')
+        if (locked.length < ids.length) {
+          throw new IssueFieldError('Some of the selected issues no longer exist. Reload the list and try again.', 'ids')
+        }
+        if (typeof assigneeId === 'string') await assertUserExists(tx, assigneeId, 'assigneeId')
+
+        // Runs for a labels-only change too, so updatedAt always moves.
+        await tx
+          .update(issue)
+          .set({
+            ...(status !== undefined && { status }),
+            ...(assigneeId !== undefined && { assigneeId }),
+            ...(priority !== undefined && { priority }),
+            updatedAt: new Date(),
+          })
+          .where(inArray(issue.id, ids))
+
+        if (addLabels.length > 0) {
+          await addLabelsToIssues(tx, ids, addLabels)
+          const over = await issuesOverLabelLimit(tx, ids)
+          if (over.length > 0) {
+            const keys = over.slice(0, 5).map((row) => issueKey(row.number))
+            const more = over.length - keys.length
+            throw new IssueFieldError(
+              `${keys.join(', ')}${more > 0 ? `, and ${more} more` : ''} would have more than ${LABELS_PER_ISSUE_MAX} labels.`,
+              'addLabels',
+            )
+          }
+        }
+        if (removeLabels.length > 0) await removeLabelsFromIssues(tx, ids, removeLabels)
+      })
+      const rows = await db.select().from(issue).where(inArray(issue.id, ids)).orderBy(rankOrder, asc(issue.number))
+      return c.json({ issues: await listWithExtras(rows) })
     } catch (err) {
       return ruleErrorResponse(c, err)
     }

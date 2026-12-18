@@ -30,3 +30,11 @@ export function todayDateOnly(now: Date = new Date()): string {
 export function isOverdue(dueDate: string | null, status: IssueStatus, today: string): boolean {
   return dueDate !== null && dueDate < today && status !== 'done'
 }
+
+/** The Sunday of the Monday-to-Sunday week that contains `today` (a Sunday returns itself). */
+export function endOfWeekDateOnly(today: string): string {
+  const date = parseDateOnly(today)
+  const daysSinceMonday = (date.getDay() + 6) % 7
+  date.setDate(date.getDate() + (6 - daysSinceMonday))
+  return toDateOnly(date)
+}

@@ -101,5 +101,25 @@ export interface IssueUpdate {
   estimate?: number | null
 }
 
+/** The most issues one bulk edit (POST /api/issues/bulk) can change. */
+export const BULK_ISSUES_MAX = 500
+
+/** Body of POST /api/issues/:id/move. Not both beforeId and afterId. */
+export interface MoveIssueBody {
+  parentId?: string | null
+  beforeId?: string
+  afterId?: string
+}
+
+/** Body of POST /api/issues/bulk. At least one change besides ids. */
+export interface BulkIssueUpdate {
+  ids: string[]
+  status?: IssueStatus
+  assigneeId?: string | null
+  priority?: IssuePriority
+  addLabels?: string[]
+  removeLabels?: string[]
+}
+
 export const ISSUE_KEY_PREFIX = 'BRK'
 export const issueKey = (number: number) => `${ISSUE_KEY_PREFIX}-${number}`

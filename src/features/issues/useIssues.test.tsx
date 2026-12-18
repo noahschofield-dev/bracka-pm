@@ -119,3 +119,56 @@ describe('useIssues', () => {
     expect(result.current.issues.map((i) => i.id)).toEqual(['a', 'b', 'c'])
   })
 })
+
+describe('phase 3 additions', () => {
+  it('moveIssue success replaces the issue with the server copy and returns it', async () => {
+    const { result } = await loaded()
+    const moved = { ...a, parentId: 'p', rank: 'z', updatedAt: 'later' }
+    vi.mocked(api.moveIssue).mockResolvedValue(moved)
+    let returned: unknown
+    await act(async () => {
+      returned = await result.current.moveIssue('a', { parentId: 'p' })
+    })
+    expect(api.moveIssue).toHaveBeenCalledWith('a', { parentId: 'p' })
+    expect(returned).toEqual(moved)
+    expect(result.current.issues[0]).toEqual(moved)
+    expect(result.current.issues[1]).toEqual(b)
+  })
+
+  it('moveIssue failure rethrows and leaves the state unchanged', async () => {
+    const { result } = await loaded()
+    const err = new ApiError('no parent here', 400)
+    vi.mocked(api.moveIssue).mockRejectedValue(err)
+    await act(async () => {
+      await expect(result.current.moveIssue('a', { parentId: 'p' })).rejects.toBe(err)
+    })
+    expect(result.current.issues).toEqual([a, b])
+  })
+
+  it('bulkUpdate replaces the returned issues and returns them', async () => {
+    const { result } = await loaded()
+    const saved = [{ ...a, status: 'done' as const }, { ...b, status: 'done' as const }]
+    vi.mocked(api.bulkUpdateIssues).mockResolvedValue(saved)
+    await act(async () => {
+      expect(await result.current.bulkUpdate({ ids: ['a', 'b'], status: 'done' })).toEqual(saved)
+    })
+    expect(api.bulkUpdateIssues).toHaveBeenCalledWith({ ids: ['a', 'b'], status: 'done' })
+    expect(result.current.issues.map((i) => i.status)).toEqual(['done', 'done'])
+  })
+
+  it('bulkUpdate failure rethrows and leaves the state unchanged', async () => {
+    const { result } = await loaded()
+    vi.mocked(api.bulkUpdateIssues).mockRejectedValue(new ApiError('x', 400, { field: 'ids' }))
+    await act(async () => {
+      await expect(result.current.bulkUpdate({ ids: ['a'], status: 'done' })).rejects.toBeInstanceOf(ApiError)
+    })
+    expect(result.current.issues).toEqual([a, b])
+  })
+
+  it('replaceIssues swaps by id and ignores unknown ids', async () => {
+    const { result } = await loaded()
+    act(() => result.current.replaceIssues([{ ...b, title: 'Changed' }, makeIssue({ id: 'zzz' })]))
+    expect(result.current.issues.map((i) => i.title)).toEqual(['Old', 'Changed'])
+    expect(result.current.issues).toHaveLength(2)
+  })
+})
