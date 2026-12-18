@@ -358,9 +358,9 @@ today). When workspaces arrive, `hierarchy_level` gets a `workspace_id`.
 - **Statuses and keys** don't depend on the type: every type uses To do / In progress / Done and
   `BRK-<number>`.
 
-**The default hierarchy** (seeded by migration `0003_seed_default_hierarchy`): Epic (type Epic)
-> Standard (types Story, Task, Bug) > Sub-task (type Sub-task). Existing issues became
-parentless Tasks, with ranks in `number` order.
+**The default hierarchy** (seeded by migration `0003_seed_default_hierarchy`): the levels are
+Epic (type Epic), then Standard (types Story, Task, Bug), then Sub-task (type Sub-task).
+Existing issues became parentless Tasks, with ranks in `number` order.
 
 **Rules.** All of them live in `server/hierarchy/rules.ts`; routes never re-implement them.
 Violations return `400` with a plain message, `field` and, when issues are in the way, `conflicts`.

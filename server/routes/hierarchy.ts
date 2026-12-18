@@ -172,14 +172,14 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
     const parsed = updateTypeBody.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return validationErrorResponse(c, parsed.error)
     const body = parsed.data
-    if (body.isDefault === false) {
-      return c.json({ error: 'To change the default type, make another type the default.', field: 'isDefault' }, 400)
-    }
     try {
       const hierarchy = await withHierarchyLock(async (tx) => {
         const h = await loadHierarchy(tx)
         const type = h.levels.flatMap((l) => l.types).find((t) => t.id === id)
         if (!type) throw notFound()
+        if (body.isDefault === false) {
+          throw new HierarchyRuleError('To change the default type, make another type the default.', { field: 'isDefault' })
+        }
         const sourceLevel = h.levels.find((l) => l.id === type.levelId)!
         const targetLevel = body.levelId ? h.levels.find((l) => l.id === body.levelId) : sourceLevel
         if (!targetLevel) throw new HierarchyRuleError('Level not found', { field: 'levelId' })

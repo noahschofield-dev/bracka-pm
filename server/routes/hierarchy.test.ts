@@ -385,6 +385,19 @@ describe('E13: default type', () => {
     expect(res.status).toBe(400)
     expect((await body<ErrBody>(res)).error).toBe('To change the default type, make another type the default.')
   })
+
+  it('E10 (S2 regression): isDefault false on an unknown type id -> 404; on an existing type -> 400 with field isDefault', async () => {
+    const { cookie } = await signUp()
+    const ids = await defaultTypeIds()
+    const unknown = await api('/api/hierarchy/types/00000000-0000-4000-8000-000000000000', {
+      ...send('PATCH', { isDefault: false }),
+      cookie,
+    })
+    expect(unknown.status).toBe(404)
+    const known = await api(`/api/hierarchy/types/${ids.Task}`, { ...send('PATCH', { isDefault: false }), cookie })
+    expect(known.status).toBe(400)
+    expect((await body<{ field?: string }>(known)).field).toBe('isDefault')
+  })
 })
 
 describe('E14: move a type to another level', () => {
