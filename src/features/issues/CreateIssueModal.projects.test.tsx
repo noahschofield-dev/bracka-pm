@@ -219,3 +219,43 @@ describe('E42: Add child issue', () => {
     expect(api.createIssue).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p-brk', parentId: 'epic-1' }))
   })
 })
+
+describe('E38 and E39: Add child issue under an item listed from another project', () => {
+  // BRK's epic was added to OPS, so the OPS board lists it. The open project is OPS.
+  const shared = makeIssue({
+    id: 'shared',
+    number: 5,
+    key: 'BRK-5',
+    title: 'Shared epic',
+    typeId: 't-epic',
+    extraProjects: [{ projectId: 'p-ops', sectionId: 's-ops-1', rank: 'z1' }],
+  })
+
+  it('E38: parent choices come from the open list, so the parent shows without loading the other project', async () => {
+    setup({ project: otherProject, issues: [shared], parentId: 'shared' })
+    expect(select('Project')).toBeDisabled()
+    expect(select('Project').value).toBe('p-brk')
+    expect(select('Parent').value).toBe('shared')
+    expect(parentLabels()).toContain('BRK-5 Shared epic')
+    expect(api.listIssues).not.toHaveBeenCalled()
+  })
+
+  it('E38: creating sends the parent\'s home project and the parent id', async () => {
+    const user = userEvent.setup()
+    setup({ project: otherProject, issues: [shared], parentId: 'shared' })
+    await user.type(screen.getByLabelText('Summary'), 'Child')
+    await user.click(createButton())
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(api.createIssue).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p-brk', parentId: 'shared' }))
+    expect(api.listIssues).not.toHaveBeenCalled()
+  })
+
+  it('E39: a normal create in the open project never offers another project\'s item as a parent', async () => {
+    const user = userEvent.setup()
+    setup({ project: otherProject, issues: [shared, opsEpic] })
+    expect(select('Project').value).toBe('p-ops')
+    await user.selectOptions(select('Type'), 't-story')
+    expect(parentLabels()).toContain('OPS-1 Ops epic')
+    expect(parentLabels()).not.toContain('BRK-5 Shared epic')
+  })
+})

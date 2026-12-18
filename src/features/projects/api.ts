@@ -23,3 +23,37 @@ export async function archiveProject(id: string): Promise<Project> {
 export async function restoreProject(id: string): Promise<Project> {
   return (await apiRequest<{ project: Project }>(`/api/projects/${id}/restore`, { method: 'POST' })).project
 }
+
+/** Adds a section at the end of the project. Returns the whole project. */
+export async function createSection(projectId: string, name: string): Promise<Project> {
+  return (
+    await apiRequest<{ project: Project }>(`/api/projects/${projectId}/sections`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    })
+  ).project
+}
+
+/** Renames and/or moves a section. Returns the whole project. */
+export async function updateSection(
+  projectId: string,
+  sectionId: string,
+  changes: { name?: string; position?: number },
+): Promise<Project> {
+  return (
+    await apiRequest<{ project: Project }>(`/api/projects/${projectId}/sections/${sectionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    })
+  ).project
+}
+
+/** Deletes a section; its work items move to `moveTo`. Returns the whole project. */
+export async function deleteSection(projectId: string, sectionId: string, moveTo: string): Promise<Project> {
+  return (
+    await apiRequest<{ project: Project }>(
+      `/api/projects/${projectId}/sections/${sectionId}?moveTo=${encodeURIComponent(moveTo)}`,
+      { method: 'DELETE' },
+    )
+  ).project
+}

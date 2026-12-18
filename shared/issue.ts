@@ -38,6 +38,15 @@ export interface IssueRollup {
   estimate: number | null
 }
 
+/** An issue's place in a project other than its home project. */
+export interface IssuePlacement {
+  projectId: string
+  /** The section of that project the issue is in. */
+  sectionId: string
+  /** The issue's order in that project's list (plain string order). */
+  rank: string
+}
+
 /** An issue as returned by the API (dates are ISO strings). */
 export interface Issue {
   id: string
@@ -54,8 +63,12 @@ export interface Issue {
   typeId: string
   /** The parent issue, which sits on the level directly above. Null when there is none. */
   parentId: string | null
-  /** Fractional order key (see shared/rank.ts). Compare with plain string order. */
+  /** Fractional order key (see shared/rank.ts). Compare with plain string order. This is the order in the home project. */
   rank: string
+  /** The issue's section in its home project. Null for an issue with a parent (it follows its root item). */
+  sectionId: string | null
+  /** The other projects the issue is in, ordered by project key. Always empty for an issue with a parent. */
+  extraProjects: IssuePlacement[]
   /** Descendant counts, or null when the issue has no descendants. */
   rollup: IssueRollup | null
   /** How `description` is stored: plain text (escaped when shown) or sanitized HTML. */
@@ -115,6 +128,8 @@ export interface MoveIssueBody {
   parentId?: string | null
   beforeId?: string
   afterId?: string
+  /** For a top-level move: the project whose order changes. Defaults to the issue's home project. */
+  projectId?: string
 }
 
 /** Body of POST /api/issues/bulk. At least one change besides ids. */
@@ -137,6 +152,19 @@ export interface MoveToProjectBody {
 export interface MoveToProjectResult {
   issue: Issue
   movedIds: string[]
+}
+
+/**
+ * The issue's section and rank in one project: its own values in its home project, the matching
+ * extra placement in another, or null when it isn't listed there.
+ */
+export function placementIn(
+  issue: Pick<Issue, 'projectId' | 'sectionId' | 'rank' | 'extraProjects'>,
+  projectId: string,
+): { sectionId: string | null; rank: string } | null {
+  if (issue.projectId === projectId) return { sectionId: issue.sectionId, rank: issue.rank }
+  const extra = issue.extraProjects.find((placement) => placement.projectId === projectId)
+  return extra ? { sectionId: extra.sectionId, rank: extra.rank } : null
 }
 
 export const issueKey = (projectKey: string, number: number) => `${projectKey}-${number}`

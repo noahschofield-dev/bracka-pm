@@ -9,6 +9,16 @@ export const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/
 export const PROJECT_KEY_MESSAGE = 'Key must be 2 to 10 letters or digits, starting with a letter'
 export const DEFAULT_PROJECT_ICON: IssueTypeIconName = 'folder'
 export const DEFAULT_PROJECT_COLOR = '#4f46e5'
+export const SECTION_NAME_MAX = 100
+export const DEFAULT_SECTION_NAME = 'Untitled section'
+
+/** A section of a project. Root issues are placed in one section per project. */
+export interface ProjectSection {
+  id: string
+  name: string
+  /** 0 to n-1, in display order. */
+  position: number
+}
 
 /** A project as returned by the API (dates are ISO strings). */
 export interface Project {
@@ -23,6 +33,8 @@ export interface Project {
   archivedAt: string | null
   /** Retired keys that still resolve to this project, sorted. */
   previousKeys: string[]
+  /** The project's sections in position order. Never empty. */
+  sections: ProjectSection[]
   createdAt: string
   updatedAt: string
 }

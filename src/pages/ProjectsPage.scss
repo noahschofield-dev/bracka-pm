@@ -58,7 +58,7 @@
     }
 
     th:nth-child(4) {
-      width: 12rem;
+      width: 17rem;
     }
   }
 
@@ -95,6 +95,7 @@
 
   &__actions {
     display: flex;
+    align-items: center;
     gap: $space-2;
   }
 }

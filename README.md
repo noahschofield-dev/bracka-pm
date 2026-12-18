@@ -101,21 +101,21 @@ volume, so otherwise the app fails with `password authentication failed for user
 │   ├── test/                 Test database setup and API test helpers
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
 │   ├── routes/issues.ts      Issues API (list, by-key lookup, create, update, bulk update, move, move to project, children, ancestors)
-│   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore)
+│   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore, sections)
 │   ├── routes/hierarchy.ts   Issue hierarchy API (levels and issue types)
 │   ├── routes/users.ts       GET /api/users (id, name, email for the assignee and reporter pickers)
 │   ├── routes/labels.ts      GET /api/labels (every label used so far)
 │   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels, bulk label helpers)
 │   ├── hierarchy/            rules.ts (the one place hierarchy rules live), queries.ts (roll-ups, ancestors), defaults.ts (default hierarchy)
-│   ├── projects/             rules.ts (archived = read-only, key rules, number allocation, moving a subtree), queries.ts (projects, key lookup), defaults.ts (the default project BRK)
+│   ├── projects/             rules.ts (archived = read-only, key rules, number allocation, moving a subtree), queries.ts (projects with their sections, key lookup, extra projects of issues), sections.ts (section rules), placements.ts (which projects an issue is in, and its section in each), defaults.ts (the default project BRK and its first section)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
 │   └── db/
 │       ├── index.ts          pg Pool + Drizzle instance
 │       ├── schema.ts         Schema entry point: re-exports every table file
-│       ├── issue-schema.ts   The `issue` table
+│       ├── issue-schema.ts   The `issue`, `issue_key_alias` and `issue_project` tables
 │       ├── hierarchy-schema.ts   The `hierarchy_level` and `issue_type` tables
-│       ├── project-schema.ts The `project` and `project_key_alias` tables (`issue_key_alias` lives in issue-schema.ts)
+│       ├── project-schema.ts The `project`, `project_key_alias` and `project_section` tables
 │       ├── label-schema.ts   The `label` and `issue_label` tables
 │       ├── auth-schema.ts    GENERATED auth tables (user, session, account, verification)
 │       └── migrations/       SQL migrations (commit these)
@@ -127,10 +127,10 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── auth/ProtectedRoute.tsx   Redirects to /login when signed out
     ├── hooks/useModalFocus.ts    Focus handling for Modal and SidePanel
     ├── hooks/useKeyboardShortcut.ts   Single-key shortcuts that ignore typing in fields (the C shortcut)
-    ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk), useIssueLookups (hierarchy, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, RichTextView, EditableText
+    ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk, projects and sections), useIssueLookups (hierarchy, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, IssueProjects (the panel's Projects section), RichTextView, EditableText
     ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported). `MultiOptionSelect` is the checkbox multi-select the List filters use
     ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal, MoveIssueModal
-    ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, projectPrefs (last-used project), useNavProject
+    ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, SectionModal and DeleteSectionModal (the Sections page dialogs), placement.ts (an issue's rank and section in one project), projectPrefs (last-used project), useNavProject
     ├── features/users/       api.ts (GET /api/users)
     ├── features/hierarchy/   Issue hierarchy settings: HierarchyEditor, LevelModal, IssueTypeModal, IconColorFields (icon and color pickers, also used by ProjectModal), ConflictAlert, IssueTypeIcon
     ├── components/
@@ -143,8 +143,8 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── SidePanel/        Docked right panel that squeezes the page
     │   ├── FormField/        Label + error wrapper and the `.form-control` input style
     │   ├── UserAvatar/       Circle with a user's initials
-    │   └── KanbanBoard/      Syncfusion Kanban + our style overrides and card template
-    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, IssueHierarchyPage
+    │   └── KanbanBoard/      Syncfusion Kanban + our style overrides, card template and SwimlaneHeader (the lane name template)
+    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, IssueHierarchyPage
     ├── test/setup.ts         Testing Library setup for frontend tests
     └── styles/               _tokens.scss (variables), global.scss (base styles)
 ```
@@ -294,7 +294,7 @@ create, edit, archive and restore every project (there are no per-project permis
   project's board.
 - **Project switcher** (top of the side nav): "Project: <name>" opens a list of the active projects and
   "All projects". A link keeps the page you are on (board or list) and drops the query.
-- **URLs:** `/p/<KEY>/board` and `/p/<KEY>/list` (`/p/<KEY>` opens the board). `/boards` and `/list`
+- **URLs:** `/p/<KEY>/board`, `/p/<KEY>/list` and `/p/<KEY>/sections` (`/p/<KEY>` opens the board). `/boards` and `/list`
   (query kept) redirect to the last-used project, else the first active one, else `/projects`. A lower-case
   or former key redirects to the current key, keeping the page, query and hash. An unknown key shows
   "There's no project with the key XYZ."
@@ -302,6 +302,9 @@ create, edit, archive and restore every project (there are no per-project permis
   accepted and stored upper case). Changing a key renames every issue (`BRK-12` becomes `NEW-12`). The old
   key is kept as an **alias** and still resolves, and **no other project can take a retired key**; its own
   project can take it back.
+- **Sections** (see "Sections and items in several projects" below): every project has ordered sections,
+  managed on `/p/<KEY>/sections` (the **Sections** link on each row of the Projects page, also for archived
+  projects, which show the names only).
 - **Numbers** are per project (`project.next_number`, taken under a row lock) and are never reused. The
   first issue in a new project is `OPS-1` while `BRK` keeps counting.
 - **Archiving** removes a project from the side nav and the switcher and makes it read-only. It can still be
@@ -320,6 +323,35 @@ create, edit, archive and restore every project (there are no per-project permis
 - The **hierarchy** (levels and types) is still global and shared by every project. Issues in an archived
   project can still block a hierarchy change; restore the project to fix them.
 
+**Sections and items in several projects** (phase 2)
+- **Sections.** Every project has ordered sections and starts with one, "Untitled section". An item **without a
+  parent** (a root item) is in exactly one section of its project. New items go to the project's **first**
+  section, whatever it's called. A project always keeps at least one section, two sections may share a name,
+  and deleting one always asks which section its work items move to (nothing is deleted; ranks and
+  `updatedAt` don't change). The **Sections page** has Add section, Rename, Move up, Move down and Delete (all
+  named after the section, moves are announced, delete is disabled for the last section) and an "Open board"
+  link.
+- **Several projects.** A root item (of any type) can also be added to **other projects** from the **Projects**
+  section of the details panel (a Section select per project, **Remove** for the extra ones, and "Add to
+  project"). It keeps its one key (`BRK-5` stays `BRK-5` in Operations), its sub-items appear in the other
+  project with it, and it has its **own section and order** in each project. The project where it was created
+  is its **home**; the home can't be removed (move the item instead). An item that has a parent can't be added
+  on its own: the server says to add its root item. An item that is in other projects can't be given a parent
+  until it's removed from them.
+- **Moving to a project it's already in** makes that project its home: it keeps the section and place it had
+  there, gets a new key as in "Move to another project…", and leaves its old home. Its memberships in other
+  projects stay.
+- **Archiving.** The **home** project decides whether the item itself can be edited, wherever it's viewed (the
+  panel says so and disables its fields). Its section, order and membership in another project depend only on
+  **that** project being active, so an item can still be removed from, reordered in, and given another section
+  in an active project when its home is archived. Adding an item to a project needs both to be active.
+- **Section when the parent changes.** An item that gets a parent has no section. One that loses its parent
+  takes the section of the root item it was under. One that stays a root item keeps its section, also when
+  it's dropped next to an item in another section. Changing an item's order, section or membership in another
+  project doesn't change its `updatedAt`; changing its section in its home project does.
+- Not built yet: grouping the List by section, dragging cards between section lanes, a Section field in the
+  Create dialog, collapsed-lane memory, section colours.
+
 **Saved in your browser** (`localStorage`): `bracka.project.last.<userId>` is the id of the last-used
 project (the id, so a key change doesn't lose it).
 
@@ -331,10 +363,21 @@ project (the id, so a key change doesn't lose it).
 | `project_key_alias` | `key` (primary key), `project_id`: retired project keys that still resolve |
 | `issue_key_alias` | `(project_id, number)` (primary key), `issue_id`: the former key of a moved issue. Stores the project id, so it survives later key changes of that project |
 | `issue.project_id` | required. `issue.number` is no longer an identity column; `(project_id, number)` is unique |
+| `project_section` | `id`, `project_id` (cascade), `name`, `position` (0 to n-1), `created_at`. Index on `project_id` |
+| `issue.section_id` | the root item's section in its home project (`project_section`, restrict, indexed). Null for an item with a parent. The check constraint `issue_section_root_chk` keeps it set exactly when `parent_id` is null |
+| `issue_project` | one row per extra project of a root item: `issue_id` (cascade), `project_id` (cascade), `section_id` (restrict), `rank`, `created_at`. Primary key `(issue_id, project_id)`; unique index `issue_project_rank_unique_idx` on `rank` |
 
 Invariants the server keeps (under the same advisory lock as hierarchy writes): a child is in its parent's
 project; a project key is never the current or a retired key of another project; a number is never given
-out twice in a project.
+out twice in a project; and, for sections (I9 to I13): `issue.section_id` is set exactly when `parent_id` is
+null (also a check constraint); a section id on `issue` or `issue_project` belongs to that row's project;
+`issue_project` rows exist only for root items and never for the item's home project; a project has at least
+one section with positions 0 to n-1; a rank is unique across `issue.rank` **and** `issue_project.rank` together.
+
+**Migrations `0010` to `0012`.** `0010` creates the two tables and `issue.section_id`. `0011_seed_sections` is
+hand-written data SQL: it adds "Untitled section" to every project and sets `section_id` on every issue that has
+no parent (no other column, `updated_at` included, changes). `0012` adds the check constraint, after which an API
+process still running the old code can't create root items without a section, so restart the API after migrating.
 
 **API** (all require a signed-in user)
 
@@ -347,7 +390,17 @@ out twice in a project.
 | `POST /api/projects/:id/restore` | none | `{ project }`. Restoring an active project is fine (200, unchanged) |
 | `GET /api/issues?projectId=` | none | one project's issues (see "Issues and the board") |
 | `GET /api/issues/by-key/:key` | none | `{ issue }` for `BRK-12` (any letter case, current or former project key, current or former number); `404` otherwise. No page uses it yet |
-| `POST /api/issues/:id/move-to-project` | `{ projectId, detach? }` | `{ issue, movedIds }` (moved ids, root first). `detach: true` is required when the issue has a parent |
+| `POST /api/issues/:id/move-to-project` | `{ projectId, detach? }` | `{ issue, movedIds }` (moved ids, root first). `detach: true` is required when the issue has a parent. Moving to a project the issue is already in makes it the home project |
+| `POST /api/projects/:id/sections` | `{ name }` (1 to 100 characters, trimmed) | `201 { project }`, the section added last |
+| `PATCH /api/projects/:id/sections/:sectionId` | `{ name?, position? }`, at least one | `{ project }`. `400` `Position is out of range` (`field: 'position'`) beyond the last position |
+| `DELETE /api/projects/:id/sections/:sectionId?moveTo=<sectionId>` | none | `{ project }`. `moveTo` is required and must be another section of the same project (`400`, `field: 'moveTo'`); the only section can't be deleted |
+| `POST /api/issues/:id/projects` | `{ projectId }` | `201 { issue }`: adds a root item to another project, last in its first section. `400` if it's already there, has a parent, or either project is archived |
+| `PATCH /api/issues/:id/projects/:projectId` | `{ sectionId }` | `{ issue }`: the item's section in that project (home or extra). `400` for an item with a parent or a section of another project |
+| `DELETE /api/issues/:id/projects/:projectId` | none | `{ issue }`. Removing from a project it isn't in is fine; the home project can't be removed |
+
+Section routes, project routes and the issue membership routes all answer `404` for an unknown project, section or
+issue, and `400` with the archived message for an archived project. `GET /api/projects` returns each project's
+`sections` in position order.
 
 An id that isn't a uuid or isn't found gives `404 { error: 'Not found' }`.
 
@@ -402,6 +455,18 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
   assignee, sorted by name, with "Unassigned" last. It's remembered in `localStorage`
   (`bracka.board.groupBy`). Dragging a card between lanes is disabled, so dragging never
   reassigns; dragging between columns inside a lane still changes status.
+- **Group by section** (the second button; the two are mutually exclusive, each with `aria-pressed`, stored under
+  the same key) shows one lane per section **that has cards**, in the project's section order. A card is in the
+  section its item has **in this project**, and a child is in its root item's lane. A section the page doesn't
+  know (added in another tab) shows as "Unknown section", last. Lanes can't receive cards and the details panel
+  changes the section.
+- **Projects** (details panel, above Child issues): one row per project the item is in (home first, with the
+  project's icon, key and name, "Home" or "Archived" where it applies), a **Section in <project>** select, and
+  **Remove** for extra projects (`aria-label="Remove BRK-5 from Operations"`). Below, **Add to project** lists the
+  active projects the item isn't in. An item with a parent shows its root item's projects as text and a link to
+  open the root item. Removing the item from the open project closes the panel and shows a notice with a link
+  to its home board. Items listed from another project have their parent disabled ("Open BRK-5 in Bracka to
+  change its parent.").
 - Not built yet: deleting issues, comments, reordering cards on the board (the order comes from
   `rank`, but dragging only changes status; reordering can be done in the List, see "List view")
   and board filters.
@@ -421,7 +486,8 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
 | `status` | enum `todo` / `in_progress` / `done` (default `todo`) |
 | `type_id` | the issue's type (`issue_type`), required. Its level is the type's level |
 | `parent_id` | optional parent issue, on the level directly above (see "Issue hierarchy") |
-| `rank` | fractional string key, unique. Orders issues (see "Issue hierarchy") |
+| `section_id` | the section in the issue's home project. Set exactly when `parent_id` is null (see "Projects") |
+| `rank` | fractional string key, unique. Orders issues in their home project (see "Issue hierarchy") |
 | `assignee_id` | optional user id; set to null if that user is deleted |
 | `reporter_id` | user id, defaults to the creator; set to null if that user is deleted |
 | `priority` | enum `highest` / `high` / `medium` / `low` / `lowest` (default `medium`) |
@@ -444,10 +510,10 @@ and it appears as a new column automatically.
 
 | Method and path | Body | Result |
 |---|---|---|
-| `GET /api/issues?projectId=` | none | `{ issues: Issue[] }` for that project in rank order (the same as oldest first until something is moved). `projectId` is **required**: missing or malformed gives `400`, an unknown project `404`. An archived project's issues are still returned. Each issue has `projectId`, `key`, `typeId`, `parentId`, `rank`, `rollup` and the fields below |
+| `GET /api/issues?projectId=` | none | `{ issues: Issue[] }` for that project in its order: the issues whose home it is, plus its **extra items** (added from other projects) and all their descendants, ordered by the item's rank **in this project**. `projectId` is **required**: missing or malformed gives `400`, an unknown project `404`. An archived project's issues are still returned. Each issue has `projectId` (its home), `key`, `typeId`, `parentId`, `rank` (the home rank), `sectionId`, `extraProjects` (`[{ projectId, sectionId, rank }]`, ordered by project key), `rollup` and the fields below. The JSON of an issue is the same whichever project it was loaded through |
 | `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
 | `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid, a hierarchy rule refuses it, the parent is in another project, or the issue's project is archived. `projectId` can't be changed here (use move to project) |
-| `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`) | `{ issue }`. Re-parents and/or places the issue next to a sibling |
+| `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`), plus `projectId?` | `{ issue }`. Re-parents and/or places the issue next to a sibling. At the top level `projectId` names the project whose order changes (default: the home project); for an extra project only `issue_project.rank` changes. `projectId` alone is "Nothing to move" |
 | `POST /api/issues/bulk` | `{ ids (1 to 500), status?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
 | `GET /api/users` | none | `{ users: [{ id, name, email }] }` for every registered user, sorted by name. Only those three fields are returned. Registration is open, so any signed-in user can see every user's email; revisit this with organizations and roles |
 | `GET /api/labels` | none | `{ labels: string[] }`, every label used so far, sorted case-insensitively |
@@ -503,10 +569,17 @@ issues are in the way of a hierarchy change.
     calls `refresh()` when the per-column counts change (and the header reads counts from a ref).
   - The board needs a fixed-height parent (the Layout's content area provides one).
 
-**Swimlanes.** The "Group by assignee" button sets `groupBy="assignee"` on `KanbanBoard`, which then
-passes `swimlaneSettings` (`keyField: 'assigneeKey'`, `textField: 'assigneeName'`, drag between lanes
-off, empty lanes hidden, lanes sorted by name with Unassigned last) to the Syncfusion Kanban and
-calls `refresh()` after the change. When it's off no `swimlaneSettings` is passed.
+**Swimlanes.** The "Group by assignee" and "Group by section" buttons set `groupBy` on `KanbanBoard`, which
+then passes `swimlaneSettings` to the Syncfusion Kanban (assignee: `keyField: 'assigneeKey'`, lanes sorted by
+name with Unassigned last; section: `keyField: 'sectionKey'`, lanes in section order with "Unknown section" last;
+both: drag between lanes off, empty lanes hidden). The board has `key={groupBy}`, so a change of grouping
+rebuilds it. When grouping is off no `swimlaneSettings` is passed.
+
+**Never remove the swimlane `template`.** Without one, Syncfusion writes a lane's text with `innerHTML` and no
+sanitizing, so a user or section name containing HTML would run as HTML. Both kinds of lane use
+`SwimlaneHeader` (`components/KanbanBoard/SwimlaneHeader.tsx`), which renders the name as React text. Syncfusion
+names a lane's toggle after the raw lane key, so `KanbanBoard` renames it after the lane (and sets
+`aria-expanded`) when a lane is drawn and after one is expanded or collapsed.
 
 **Note:** projects are not yet scoped to a workspace (see the roadmap below).
 
@@ -518,6 +591,13 @@ siblings in rank order. It loads the project with one `GET /api/issues?projectId
 smooth with row virtualization. The row **Actions** menu has **Move to another project…** after "Move to…"
 (also for top-level issues). In an archived project the cells, checkboxes and Actions button are disabled, the
 add rows are hidden and rows can't be dragged.
+
+**Items from other projects.** The list also shows items that were added to this project from another one (with
+their sub-items). Root rows are ordered by each item's rank **in this project**. For such a row "Move to…" is
+disabled ("Open it in its own project to change its parent"), a move or drop sends `projectId` so only this
+project's order changes, and a drop that would give a parent to an item that is in other projects (or a parent
+from another project) is refused with a message. Quick add under such an item creates the child in the
+item's home project.
 
 **Using it**
 - **Columns.** Key, Type, Summary, Status, Assignee, Priority, Start, Due, Estimate and Progress are
@@ -628,6 +708,8 @@ today). When workspaces arrive, `hierarchy_level` gets a `workspace_id`.
   too, but if they have one it must be on the level directly above.
 - **Statuses and keys** don't depend on the type: every type uses To do / In progress / Done and
   `<KEY>-<number>`.
+- **Several projects:** only issues without a parent can be in other projects, and an issue that is in other
+  projects can't be given a parent until it's removed from them (the server refuses and names them).
 - **Projects:** the hierarchy is global, shared by every project. A parent must also be in the **same
   project** as its child (checked before the level rule); the server refuses a parent from another project.
 
@@ -654,7 +736,9 @@ The server never rewrites or detaches data to make a change fit; it refuses inst
 *fractional-indexing* algorithm, ported to `shared/rank.ts` so there's no dependency).
 `rankBetween(a, b)` returns a key between two others, so a reorder writes one row. There is
 **one global order**: a move places the issue immediately after or before a sibling in that
-order. Always compare ranks by plain code-unit order: SQL `COLLATE "C"` (the exported
+order. A root item that is also in other projects has an extra rank per project in `issue_project.rank`; ranks
+are unique across **both** tables (`rankForNewIssue` and the neighbour lookups read both), because a project's
+list mixes the two and `rankBetween` throws on equal neighbours. Always compare ranks by plain code-unit order: SQL `COLLATE "C"` (the exported
 `rankOrder`) and JS `<`, **never** `localeCompare` or the database's default collation.
 
 **Roll-ups.** `rollup` on an issue is `{ done, total, estimate }` across all descendants at every
@@ -755,7 +839,9 @@ const res = await api('/api/issues', { cookie })
 
 `resetDatabase()` also re-seeds the default hierarchy (Epic > Standard > Sub-task) and the default project
 `BRK`, so every test starts with them; `defaultTypeIds()` returns the seeded type ids by name and
-`defaultProjectId()` the id of `BRK`. The `createIssue` and `listIssues` helpers in `server/test/tree-helpers.ts`
+`defaultProjectId()` the id of `BRK` and `defaultSectionId()` the id of its first section. `server/test/project-helpers.ts` has
+`addToProject`, `removeFromProject`, `setSection`, `createSection`, `updateSection` and `deleteSection`. Issues inserted directly
+(not through the API) need a `sectionId` when they have no parent. The `createIssue` and `listIssues` helpers in `server/test/tree-helpers.ts`
 use `BRK` when no `projectId` is given. `server/db/migrations.test.ts`
 applies the migrations to a scratch `*_migration_test` database to check data survives them.
 
@@ -823,6 +909,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Projects (phase 2): sections and multi-homing.** Projects have ordered sections (table `project_section`, `issue.section_id`), managed at `/p/<KEY>/sections`. An item without a parent can be in several projects (table `issue_project`), with its own section and order in each, one key, and its sub-items alongside. Added Group by section on the board, a Projects section in the details panel, and the section and membership routes. `GET /api/issues?projectId=` now also returns items added from other projects. Swimlane headers are now rendered as text, so a user or section name can't inject HTML. Migrations `0010` to `0012` give every project an "Untitled section" and put every item without a parent in it. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Projects (phase 1):** every issue now belongs to a project with its own key and numbering (tables `project`, `project_key_alias`, `issue_key_alias`; `issue.project_id`). Migrations `0007` to `0009` create the project Bracka (`BRK`), move every existing issue into it with its number unchanged, and replace the global number identity with a counter per project. Added the Projects page, a project switcher, board and list at `/p/<KEY>/…`, archiving, Move to another project, `/api/projects`, and `GET /api/issues/by-key/:key`. `GET` and `POST /api/issues` now require `projectId`. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Public repo rule:** `CLAUDE.md` now states the repository is public, so no real company, customer or personal data goes into code, tests, docs, briefs, commits or PRs.
 - **Pipeline briefs in git:** `pipeline/requests/` (feature briefs such as the `platform/` roadmap) is now committed so it syncs between machines; pipeline run folders stay git-ignored.

@@ -10,6 +10,7 @@ import ListPage from './pages/ListPage'
 import LoginPage from './pages/LoginPage'
 import ProjectsPage from './pages/ProjectsPage'
 import RegisterPage from './pages/RegisterPage'
+import SectionsPage from './pages/SectionsPage'
 
 export default function App() {
   return (
@@ -28,6 +29,7 @@ export default function App() {
               <Route index element={<Navigate to="board" replace />} />
               <Route path="board" element={<BoardPage />} />
               <Route path="list" element={<ListPage />} />
+              <Route path="sections" element={<SectionsPage />} />
             </Route>
             {/* The old URLs go to the last-used project. */}
             <Route path="/boards" element={<LegacyProjectRedirect page="board" />} />

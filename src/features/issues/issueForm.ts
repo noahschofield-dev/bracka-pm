@@ -19,6 +19,7 @@ export const ISSUE_FIELD_LABELS: Record<string, string> = {
   labels: 'Labels',
   estimate: 'Estimate',
   status: 'Status',
+  sectionId: 'Section',
 }
 
 export const ESTIMATE_ERROR = `Estimate must be a whole number from 0 to ${ESTIMATE_MAX}`
@@ -34,12 +35,15 @@ export interface ParentOption {
   typeColor: string
 }
 
-/** Issues whose type is on the level directly above `typeId`, newest first. */
-export function parentOptions(issues: Issue[], hierarchy: Hierarchy, typeId: string): ParentOption[] {
+/**
+ * Issues whose type is on the level directly above `typeId`, newest first. Only issues whose home is
+ * `projectId` count: a project also lists other projects' items, which can't be parents here.
+ */
+export function parentOptions(issues: Issue[], hierarchy: Hierarchy, typeId: string, projectId: string): ParentOption[] {
   const allowed = new Set(typesOnLevelAbove(hierarchy, typeId).map((t) => t.id))
   if (allowed.size === 0) return []
   return issues
-    .filter((i) => allowed.has(i.typeId))
+    .filter((i) => i.projectId === projectId && allowed.has(i.typeId))
     .sort((a, b) => b.number - a.number)
     .flatMap((i) => {
       const type = findType(hierarchy, i.typeId)?.type

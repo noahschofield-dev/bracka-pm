@@ -32,6 +32,11 @@ export function moveTargetCheck(
     seen.add(current.id)
   }
 
+  if (parent.projectId !== dragged.projectId) {
+    return `${parent.key} is in another project. A parent must be in the same project.`
+  }
+  if (dragged.extraProjects.length > 0) return "it's also in other projects. Remove it from them first."
+
   const draggedType = findType(hierarchy, dragged.typeId)
   const parentType = findType(hierarchy, parent.typeId)
   if (!draggedType || !parentType) return 'its issue type is unknown.'

@@ -1,0 +1,76 @@
+@use '../../styles/tokens' as *;
+
+.issue-projects {
+  &__list {
+    display: flex;
+    flex-direction: column;
+    gap: $space-2;
+    margin: 0 0 $space-2;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__row {
+    display: flex;
+    flex-direction: column;
+    gap: $space-1;
+    min-width: 0;
+  }
+
+  &__head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: $space-1;
+    min-width: 0;
+    font-size: 0.875rem;
+  }
+
+  &__key {
+    font-weight: 600;
+  }
+
+  // A long project name wraps instead of pushing the controls out of view.
+  &__name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  &__badge {
+    flex: none;
+    padding: 0 $space-2;
+    border-radius: $radius-sm;
+    background: $color-surface;
+    color: $color-text-muted;
+    font-size: 0.6875rem;
+
+    &--warn {
+      background: $color-warning-tint;
+      color: $color-warning;
+    }
+  }
+
+  &__controls {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+
+    > :first-child {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  &__add {
+    display: flex;
+    flex-direction: column;
+    gap: $space-1;
+  }
+
+  &__note {
+    margin: 0;
+    color: $color-text-muted;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+}

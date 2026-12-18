@@ -176,3 +176,19 @@ describe('RowActionsMenu', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 })
+
+describe('RowActionsMenu: items from other projects', () => {
+  it('E39: Move to… is disabled for a foreign row, with the reason, and does nothing', async () => {
+    const a = makeIssue({ id: 'a', number: 1, typeId: 't-story', rank: 'a1' })
+    const foreign = makeIssue({ id: 'b', number: 2, typeId: 't-story', rank: 'a2', projectId: 'p-ops', key: 'OPS-2' })
+    const { store, actions, rows } = makeStore([a, foreign])
+    const row = { ...issueRow(rows, 'b'), foreign: true }
+    render(<RowActionsMenu row={row} store={store} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for OPS-2' }))
+    const moveTo = screen.getByRole('menuitem', { name: 'Move to…' })
+    expect(moveTo).toHaveAttribute('aria-disabled', 'true')
+    expect(moveTo).toHaveAttribute('title', 'Open it in its own project to change its parent')
+    await userEvent.click(moveTo)
+    expect(actions.openMoveTo).not.toHaveBeenCalled()
+  })
+})

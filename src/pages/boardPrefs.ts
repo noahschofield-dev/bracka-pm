@@ -1,12 +1,13 @@
 // Board display preferences kept in localStorage.
-export type GroupBy = 'none' | 'assignee'
+export type GroupBy = 'none' | 'assignee' | 'section'
 
 const GROUP_BY_KEY = 'bracka.board.groupBy'
 
-/** Anything other than 'assignee' (or no storage) means no grouping. */
+/** Anything other than 'assignee' or 'section' (or no storage) means no grouping. */
 export function readGroupBy(): GroupBy {
   try {
-    return localStorage.getItem(GROUP_BY_KEY) === 'assignee' ? 'assignee' : 'none'
+    const stored = localStorage.getItem(GROUP_BY_KEY)
+    return stored === 'assignee' || stored === 'section' ? stored : 'none'
   } catch {
     return 'none'
   }
@@ -14,7 +15,7 @@ export function readGroupBy(): GroupBy {
 
 export function writeGroupBy(value: GroupBy): void {
   try {
-    if (value === 'assignee') localStorage.setItem(GROUP_BY_KEY, value)
+    if (value !== 'none') localStorage.setItem(GROUP_BY_KEY, value)
     else localStorage.removeItem(GROUP_BY_KEY)
   } catch {
     // Storage can be unavailable (private mode); the preference just isn't remembered.

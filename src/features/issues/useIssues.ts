@@ -9,10 +9,13 @@ import type {
   MoveToProjectResult,
 } from '../../../shared/issue.ts'
 import {
+  addIssueToProject,
   bulkUpdateIssues,
   listIssues,
   moveIssue as saveMove,
   moveIssueToProject as saveMoveToProject,
+  removeIssueFromProject,
+  setIssueSection,
   updateIssue as saveIssue,
 } from './api'
 
@@ -55,11 +58,16 @@ export function useIssues(projectId: string) {
     void reload()
   }, [reload])
 
-  /** Adds a created issue. One from another project doesn't belong on this board and is ignored. */
+  /**
+   * Adds a created issue. One from another project doesn't belong on this board and is ignored, unless
+   * its parent is loaded here (a child of an item that was added to this project from another).
+   */
   const addIssue = useCallback(
     (issue: Issue) => {
-      if (issue.projectId !== projectId) return
-      setIssues((current) => [...current, issue])
+      setIssues((current) => {
+        if (issue.projectId !== projectId && !current.some((other) => other.id === issue.parentId)) return current
+        return [...current, issue]
+      })
     },
     [projectId],
   )
@@ -110,15 +118,102 @@ export function useIssues(projectId: string) {
   )
 
   /**
-   * Not optimistic. The moved issue and its descendants leave this project's list (they have new keys in
-   * another project). On failure the state is unchanged and the error is rethrown.
+   * Not optimistic. The moved issue and its descendants get new keys. They leave this project's list
+   * unless the issue is still in this project (it was one of its extra items), in which case the list
+   * is reloaded. On failure the state is unchanged and the error is rethrown.
    */
-  const moveToProject = useCallback(async (id: string, body: MoveToProjectBody): Promise<MoveToProjectResult> => {
-    const result = await saveMoveToProject(id, body)
-    const moved = new Set(result.movedIds)
-    setIssues((current) => current.filter((issue) => !moved.has(issue.id)))
-    return result
-  }, [])
+  const moveToProject = useCallback(
+    async (id: string, body: MoveToProjectBody): Promise<MoveToProjectResult> => {
+      const result = await saveMoveToProject(id, body)
+      const stays =
+        result.issue.projectId === projectId || result.issue.extraProjects.some((p) => p.projectId === projectId)
+      if (stays) {
+        await reload()
+      } else {
+        const moved = new Set(result.movedIds)
+        setIssues((current) => current.filter((issue) => !moved.has(issue.id)))
+      }
+      return result
+    },
+    [projectId, reload],
+  )
+
+  /** Not optimistic. Adds the issue to another project and swaps in the server's copy. */
+  const addToProject = useCallback(
+    async (id: string, targetProjectId: string): Promise<Issue> => {
+      const saved = await addIssueToProject(id, targetProjectId)
+      replaceIssues([saved])
+      return saved
+    },
+    [replaceIssues],
+  )
+
+  /**
+   * Not optimistic. Removes the issue from a project. When that is the open project, the issue and its
+   * loaded descendants leave the state; otherwise the server's copy is swapped in.
+   */
+  const removeFromProject = useCallback(
+    async (id: string, targetProjectId: string): Promise<Issue> => {
+      const saved = await removeIssueFromProject(id, targetProjectId)
+      if (targetProjectId === projectId) {
+        setIssues((current) => {
+          const gone = new Set([id])
+          let grew = true
+          while (grew) {
+            grew = false
+            for (const issue of current) {
+              if (issue.parentId && gone.has(issue.parentId) && !gone.has(issue.id)) {
+                gone.add(issue.id)
+                grew = true
+              }
+            }
+          }
+          return current.filter((issue) => !gone.has(issue.id))
+        })
+      } else {
+        replaceIssues([saved])
+      }
+      return saved
+    },
+    [projectId, replaceIssues],
+  )
+
+  /**
+   * Optimistic: the section changes at once, then the server's copy is swapped in. On failure only that
+   * placement's section goes back, and the error is rethrown.
+   */
+  const setSection = useCallback(
+    async (id: string, targetProjectId: string, sectionId: string): Promise<Issue> => {
+      let previous: string | null = null
+      const apply = (value: string) => (issue: Issue): Issue =>
+        issue.projectId === targetProjectId
+          ? { ...issue, sectionId: value }
+          : {
+              ...issue,
+              extraProjects: issue.extraProjects.map((p) => (p.projectId === targetProjectId ? { ...p, sectionId: value } : p)),
+            }
+      setIssues((current) =>
+        current.map((issue) => {
+          if (issue.id !== id) return issue
+          previous =
+            issue.projectId === targetProjectId
+              ? issue.sectionId
+              : (issue.extraProjects.find((p) => p.projectId === targetProjectId)?.sectionId ?? null)
+          return apply(sectionId)(issue)
+        }),
+      )
+      try {
+        const saved = await setIssueSection(id, targetProjectId, sectionId)
+        setIssues((current) => current.map((issue) => (issue.id === id ? saved : issue)))
+        return saved
+      } catch (err) {
+        const old = previous
+        if (old !== null) setIssues((current) => current.map((issue) => (issue.id === id ? apply(old)(issue) : issue)))
+        throw err
+      }
+    },
+    [],
+  )
 
   /** All or nothing on the server. On failure the state is unchanged and the error is rethrown. */
   const bulkUpdate = useCallback(
@@ -159,6 +254,9 @@ export function useIssues(projectId: string) {
     moveIssueStatus,
     moveIssue,
     moveToProject,
+    addToProject,
+    removeFromProject,
+    setSection,
     bulkUpdate,
     replaceIssues,
   }

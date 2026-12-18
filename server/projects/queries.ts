@@ -1,13 +1,13 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { IssueTypeIconName } from '../../shared/hierarchy.ts'
-import { parseIssueKey } from '../../shared/issue.ts'
-import type { Project } from '../../shared/project.ts'
-import { issue, issueKeyAlias, project, projectKeyAlias } from '../db/schema.ts'
-import type { Executor, IssueRow } from '../hierarchy/queries.ts'
+import { parseIssueKey, type IssuePlacement } from '../../shared/issue.ts'
+import type { Project, ProjectSection } from '../../shared/project.ts'
+import { issue, issueKeyAlias, issueProject, project, projectKeyAlias, projectSection } from '../db/schema.ts'
+import { listedIssueIds, type Executor, type IssueRow, type IssueScope } from '../hierarchy/queries.ts'
 
 type ProjectRow = typeof project.$inferSelect
 
-function toProject(row: ProjectRow, previousKeys: string[]): Project {
+function toProject(row: ProjectRow, previousKeys: string[], sections: ProjectSection[]): Project {
   return {
     id: row.id,
     name: row.name,
@@ -17,6 +17,7 @@ function toProject(row: ProjectRow, previousKeys: string[]): Project {
     color: row.color,
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
     previousKeys,
+    sections,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -32,14 +33,57 @@ export async function loadProjects(executor: Executor): Promise<Project[]> {
     if (list) list.push(alias.key)
     else byProject.set(alias.projectId, [alias.key])
   }
-  return rows.map((row) => toProject(row, (byProject.get(row.id) ?? []).sort()))
+  const sectionRows = await executor
+    .select({ id: projectSection.id, projectId: projectSection.projectId, name: projectSection.name, position: projectSection.position })
+    .from(projectSection)
+    .orderBy(asc(projectSection.position))
+  const sectionsByProject = new Map<string, ProjectSection[]>()
+  for (const { projectId, ...section } of sectionRows) {
+    const list = sectionsByProject.get(projectId)
+    if (list) list.push(section)
+    else sectionsByProject.set(projectId, [section])
+  }
+  return rows.map((row) => toProject(row, (byProject.get(row.id) ?? []).sort(), sectionsByProject.get(row.id) ?? []))
 }
 
 export async function loadProject(executor: Executor, id: string): Promise<Project | null> {
   const [row] = await executor.select().from(project).where(eq(project.id, id))
   if (!row) return null
   const aliases = await executor.select({ key: projectKeyAlias.key }).from(projectKeyAlias).where(eq(projectKeyAlias.projectId, id))
-  return toProject(row, aliases.map((a) => a.key).sort())
+  const sections = await executor
+    .select({ id: projectSection.id, name: projectSection.name, position: projectSection.position })
+    .from(projectSection)
+    .where(eq(projectSection.projectId, id))
+    .orderBy(asc(projectSection.position))
+  return toProject(row, aliases.map((a) => a.key).sort(), sections)
+}
+
+/**
+ * The other projects each issue is in (its home project isn't listed), ordered by project key.
+ * Issues that are in no other project are missing from the map. One query.
+ */
+export async function getExtraProjects(executor: Executor, scope: IssueScope): Promise<Map<string, IssuePlacement[]>> {
+  const map = new Map<string, IssuePlacement[]>()
+  if (Array.isArray(scope) && scope.length === 0) return map
+  const query = executor
+    .select({
+      issueId: issueProject.issueId,
+      projectId: issueProject.projectId,
+      sectionId: issueProject.sectionId,
+      rank: issueProject.rank,
+    })
+    .from(issueProject)
+    .innerJoin(project, eq(project.id, issueProject.projectId))
+  const rows = await (Array.isArray(scope)
+    ? query.where(inArray(issueProject.issueId, scope))
+    : query.where(sql`${issueProject.issueId} in ${listedIssueIds(scope.projectId)}`)
+  ).orderBy(asc(project.key))
+  for (const { issueId, ...placement } of rows) {
+    const list = map.get(issueId)
+    if (list) list.push(placement)
+    else map.set(issueId, [placement])
+  }
+  return map
 }
 
 /** project id -> its current key, in one query. */

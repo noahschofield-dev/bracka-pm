@@ -23,3 +23,19 @@ describe('boardPrefs', () => {
     expect(readGroupBy()).toBe('none')
   })
 })
+
+describe('boardPrefs: section grouping', () => {
+  it('E33: section survives a reload through localStorage under the same key', () => {
+    writeGroupBy('section')
+    expect(localStorage.getItem('bracka.board.groupBy')).toBe('section')
+    expect(readGroupBy()).toBe('section')
+  })
+
+  it('E33: switching none, assignee, section, none always stores one value', () => {
+    for (const next of ['assignee', 'section', 'none'] as const) {
+      writeGroupBy(next)
+      expect(readGroupBy()).toBe(next)
+    }
+    expect(localStorage.getItem('bracka.board.groupBy')).toBeNull()
+  })
+})

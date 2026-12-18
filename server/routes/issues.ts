@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -13,12 +13,13 @@ import {
   issueKey,
   parseIssueKey,
   type Issue,
+  type IssuePlacement,
   type IssueRollup,
 } from '../../shared/issue.ts'
 import { DESCRIPTION_FORMATS, DESCRIPTION_INPUT_MAX } from '../../shared/richText.ts'
 import { db } from '../db/index.ts'
-import { issue, project } from '../db/schema.ts'
-import { getAncestors, getRollups, rankOrder, type IssueScope } from '../hierarchy/queries.ts'
+import { issue, issueProject, project } from '../db/schema.ts'
+import { getAncestors, getRollups, listedIssueIds, rankOrder, type IssueScope } from '../hierarchy/queries.ts'
 import {
   checkIssueUpdate,
   HierarchyRuleError,
@@ -44,8 +45,10 @@ import {
   setIssueLabels,
 } from '../issues/fields.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
-import { findIssueByKey, getProjectKeys } from '../projects/queries.ts'
+import { addToProject, removeFromProject, setSection } from '../projects/placements.ts'
+import { findIssueByKey, getExtraProjects, getProjectKeys } from '../projects/queries.ts'
 import { allocateNumbers, assertIssuesWritable, assertProjectActive, moveSubtreeToProject } from '../projects/rules.ts'
+import { firstSectionId } from '../projects/sections.ts'
 
 const userIdSchema = z.string('Invalid user id').trim().min(1, 'Invalid user id').max(255, 'Invalid user id')
 const dateSchema = z.iso.date('Use a valid date like 2026-12-31')
@@ -127,6 +130,7 @@ const moveBody = z
     parentId: z.uuid('Invalid parent id').nullable().optional(),
     beforeId: z.uuid('Invalid issue id').optional(),
     afterId: z.uuid('Invalid issue id').optional(),
+    projectId: z.uuid('Invalid project id').optional(),
   })
   .refine((body) => !(body.beforeId && body.afterId), 'Give beforeId or afterId, not both')
   .refine(
@@ -137,6 +141,13 @@ const moveBody = z
 const moveToProjectBody = z.object({
   projectId: projectIdSchema,
   detach: z.boolean('detach must be true or false').optional(),
+})
+
+const addToProjectBody = z.object({ projectId: projectIdSchema })
+
+const CHOOSE_SECTION = 'Choose a section'
+const setSectionBody = z.object({
+  sectionId: z.string(CHOOSE_SECTION).min(1, CHOOSE_SECTION).pipe(z.uuid(CHOOSE_SECTION)),
 })
 
 const bulkBody = z
@@ -163,7 +174,13 @@ const bulkBody = z
 
 type IssueRow = typeof issue.$inferSelect
 
-function toIssue(row: IssueRow, projectKey: string, rollup: IssueRollup | null, labels: string[]): Issue {
+function toIssue(
+  row: IssueRow,
+  projectKey: string,
+  rollup: IssueRollup | null,
+  labels: string[],
+  extraProjects: IssuePlacement[],
+): Issue {
   return {
     id: row.id,
     projectId: row.projectId,
@@ -176,6 +193,8 @@ function toIssue(row: IssueRow, projectKey: string, rollup: IssueRollup | null, 
     typeId: row.typeId,
     parentId: row.parentId,
     rank: row.rank,
+    sectionId: row.sectionId,
+    extraProjects,
     assigneeId: row.assigneeId,
     reporterId: row.reporterId,
     priority: row.priority,
@@ -191,24 +210,26 @@ function toIssue(row: IssueRow, projectKey: string, rollup: IssueRollup | null, 
 
 /** One issue with its roll-up and labels, for single-issue responses. */
 async function withExtras(row: IssueRow): Promise<Issue> {
-  const [rollups, labels, keys] = await Promise.all([
+  const [rollups, labels, keys, extras] = await Promise.all([
     getRollups(db, [row.id]),
     getLabelsByIssue(db, [row.id]),
     getProjectKeys(db, [row.projectId]),
+    getExtraProjects(db, [row.id]),
   ])
-  return toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [])
+  return toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [], extras.get(row.id) ?? [])
 }
 
 /** Several issues with their roll-ups, labels and project keys (one query each). `scope` defaults to the rows' ids. */
 async function listWithExtras(rows: IssueRow[], scope?: IssueScope): Promise<Issue[]> {
   const where = scope ?? rows.map((row) => row.id)
-  const [rollups, labels, keys] = await Promise.all([
+  const [rollups, labels, keys, extras] = await Promise.all([
     getRollups(db, where),
     getLabelsByIssue(db, where),
     getProjectKeys(db, rows.map((row) => row.projectId)),
+    getExtraProjects(db, where),
   ])
   return rows.map((row) =>
-    toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? []),
+    toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [], extras.get(row.id) ?? []),
   )
 }
 
@@ -224,8 +245,14 @@ export const issuesRoutes = new Hono<AuthEnv>()
     const [found] = await db.select({ id: project.id }).from(project).where(eq(project.id, projectId))
     if (!found) return c.json({ error: 'Project not found', field: 'projectId' }, 404)
 
-    const rows = await db.select().from(issue).where(eq(issue.projectId, projectId)).orderBy(rankOrder, asc(issue.number))
-    return c.json({ issues: await listWithExtras(rows, { projectId }) })
+    // Home issues, plus the project's extra items and all their descendants, in this project's order.
+    const placed = await db
+      .select({ issue })
+      .from(issue)
+      .leftJoin(issueProject, and(eq(issueProject.issueId, issue.id), eq(issueProject.projectId, projectId)))
+      .where(sql`${issue.id} in ${listedIssueIds(projectId)}`)
+      .orderBy(sql`coalesce(${issueProject.rank}, ${issue.rank}) collate "C"`, asc(issue.number))
+    return c.json({ issues: await listWithExtras(placed.map((row) => row.issue), { projectId }) })
   })
 
   // Find an issue by its display key (any letter case, current or former key).
@@ -263,6 +290,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
             status,
             typeId: resolved.typeId,
             parentId: resolved.parentId,
+            sectionId: resolved.parentId ? null : await firstSectionId(tx, projectId),
             assigneeId: assigneeId ?? null,
             reporterId: reporterId ?? c.get('user').id,
             priority,
@@ -355,8 +383,9 @@ export const issuesRoutes = new Hono<AuthEnv>()
       const normalized = normalizeDescription(description, descriptionFormat)
       const run = async (tx: Tx) => {
         await assertIssuesWritable(tx, [id])
+        let sectionId: string | null | undefined
         if (columns.typeId !== undefined || columns.parentId !== undefined) {
-          await checkIssueUpdate(tx, id, { typeId: columns.typeId, parentId: columns.parentId })
+          ;({ sectionId } = await checkIssueUpdate(tx, id, { typeId: columns.typeId, parentId: columns.parentId }))
         }
         const [current] = await tx.select().from(issue).where(eq(issue.id, id)).for('update')
         if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
@@ -372,7 +401,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
         // updatedAt is set explicitly so a labels-only change still counts as an edit.
         const [updated] = await tx
           .update(issue)
-          .set({ ...columns, ...normalized, updatedAt: new Date() })
+          .set({ ...columns, ...(sectionId !== undefined && { sectionId }), ...normalized, updatedAt: new Date() })
           .where(eq(issue.id, id))
           .returning()
         if (labels !== undefined) await setIssueLabels(tx, id, labels)
@@ -396,11 +425,29 @@ export const issuesRoutes = new Hono<AuthEnv>()
 
     try {
       const row = await withHierarchyLock(async (tx) => {
-        await assertIssuesWritable(tx, [id])
+        // Reordering an extra item in one of its other projects only needs that project to be active.
+        const { projectId } = parsed.data
+        const [extra] =
+          projectId !== undefined && typeof parsed.data.parentId !== 'string'
+            ? await tx
+                .select({ issueId: issueProject.issueId })
+                .from(issueProject)
+                .where(and(eq(issueProject.issueId, id), eq(issueProject.projectId, projectId)))
+            : []
+        if (extra && projectId) await assertProjectActive(tx, projectId, 'projectId')
+        else await assertIssuesWritable(tx, [id])
         const plan = await planMove(tx, id, parsed.data)
+        if (plan.extraProjectId) {
+          await tx
+            .update(issueProject)
+            .set({ rank: plan.rank })
+            .where(and(eq(issueProject.issueId, id), eq(issueProject.projectId, plan.extraProjectId)))
+          const [unchanged] = await tx.select().from(issue).where(eq(issue.id, id))
+          return unchanged
+        }
         const [updated] = await tx
           .update(issue)
-          .set({ parentId: plan.parentId, rank: plan.rank })
+          .set({ parentId: plan.parentId, sectionId: plan.sectionId, rank: plan.rank })
           .where(eq(issue.id, id))
           .returning()
         return updated
@@ -423,6 +470,67 @@ export const issuesRoutes = new Hono<AuthEnv>()
       const movedIds = await withHierarchyLock((tx) => moveSubtreeToProject(tx, id, parsed.data))
       const [row] = await db.select().from(issue).where(eq(issue.id, id))
       return c.json({ issue: await withExtras(row), movedIds })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Add an issue without a parent to another project (last in that project's first section).
+  .post('/:id/projects', async (c) => {
+    const id = c.req.param('id')
+    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
+    const parsed = addToProjectBody.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return validationErrorResponse(c, parsed.error)
+
+    try {
+      const row = await withHierarchyLock(async (tx) => {
+        await addToProject(tx, id, parsed.data.projectId)
+        const [found] = await tx.select().from(issue).where(eq(issue.id, id))
+        return found
+      })
+      return c.json({ issue: await withExtras(row) }, 201)
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Change the issue's section in one project (its home project or another one it is in).
+  .patch('/:id/projects/:projectId', async (c) => {
+    const id = c.req.param('id')
+    const projectId = c.req.param('projectId')
+    if (!z.uuid().safeParse(id).success || !z.uuid().safeParse(projectId).success) {
+      return c.json({ error: 'Not found' }, 404)
+    }
+    const parsed = setSectionBody.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return validationErrorResponse(c, parsed.error)
+
+    try {
+      const row = await withHierarchyLock(async (tx) => {
+        await setSection(tx, id, projectId, parsed.data.sectionId)
+        const [found] = await tx.select().from(issue).where(eq(issue.id, id))
+        return found
+      })
+      return c.json({ issue: await withExtras(row) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Remove the issue from one of its other projects. Removing it from a project it isn't in is fine.
+  .delete('/:id/projects/:projectId', async (c) => {
+    const id = c.req.param('id')
+    const projectId = c.req.param('projectId')
+    if (!z.uuid().safeParse(id).success || !z.uuid().safeParse(projectId).success) {
+      return c.json({ error: 'Not found' }, 404)
+    }
+
+    try {
+      const row = await withHierarchyLock(async (tx) => {
+        await removeFromProject(tx, id, projectId)
+        const [found] = await tx.select().from(issue).where(eq(issue.id, id))
+        return found
+      })
+      return c.json({ issue: await withExtras(row) })
     } catch (err) {
       return ruleErrorResponse(c, err)
     }

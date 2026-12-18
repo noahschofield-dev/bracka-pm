@@ -203,19 +203,24 @@ export default function CreateIssueModal({
     )
   }
 
-  /** The issues the parent can be picked from: this project's, or the chosen project's once loaded. */
+  /**
+   * The issues the parent can be picked from: this project's list, or the chosen project's once loaded.
+   * In "Add child issue" mode they always come from `issues`, also when the parent's home is another
+   * project (it is one of this project's extra items), because the choices never leave that list.
+   */
   const otherIssues = other?.issues
+  const fromOpenList = presetParentId !== null || values.projectId === project.id
   const parentSource = useMemo(
-    () => (values.projectId === project.id ? issues : (otherIssues ?? [])),
-    [values.projectId, project.id, issues, otherIssues],
+    () => (fromOpenList ? issues : (otherIssues ?? [])),
+    [fromOpenList, issues, otherIssues],
   )
-  const parentLoading = values.projectId !== project.id && other?.status === 'loading'
-  const parentFailed = values.projectId !== project.id && other?.status === 'failed'
+  const parentLoading = !fromOpenList && other?.status === 'loading'
+  const parentFailed = !fromOpenList && other?.status === 'failed'
 
   function onTypeChange(typeId: string) {
     setValues((current) => {
       let parentId = current.parentId
-      if (hierarchy && parentId && !parentOptions(parentSource, hierarchy, typeId).some((o) => o.id === parentId)) {
+      if (hierarchy && parentId && !parentOptions(parentSource, hierarchy, typeId, current.projectId).some((o) => o.id === parentId)) {
         parentId = null
       }
       return { ...current, typeId, parentId }
@@ -223,8 +228,8 @@ export default function CreateIssueModal({
   }
 
   const parentChoices = useMemo(
-    () => (hierarchy && values.typeId ? parentOptions(parentSource, hierarchy, values.typeId) : []),
-    [hierarchy, parentSource, values.typeId],
+    () => (hierarchy && values.typeId ? parentOptions(parentSource, hierarchy, values.typeId, values.projectId) : []),
+    [hierarchy, parentSource, values.typeId, values.projectId],
   )
   const topLevel = hierarchy !== null && values.typeId !== '' && typesOnLevelAbove(hierarchy, values.typeId).length === 0
   const typeKnown = hierarchy !== null && findType(hierarchy, values.typeId) !== null

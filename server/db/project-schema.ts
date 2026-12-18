@@ -42,3 +42,20 @@ export const projectKeyAlias = pgTable(
   },
   (table) => [index('project_key_alias_project_id_idx').on(table.projectId)],
 )
+
+// The ordered sections of a project. A project always has at least one. Every issue without a
+// parent sits in one section of its home project (issue.section_id) and, when it is also in other
+// projects, in one section of each (issue_project.section_id). Position runs 0 to n-1.
+export const projectSection = pgTable(
+  'project_section',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    position: integer('position').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('project_section_project_id_idx').on(table.projectId)],
+)

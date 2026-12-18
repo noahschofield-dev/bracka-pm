@@ -157,6 +157,7 @@ export default function ListPage() {
   const { rows, matchIds, filtered } = useMemo(
     () =>
       buildListRows({
+        projectId: project.id,
         issues,
         hierarchy,
         users,
@@ -168,7 +169,7 @@ export default function ListPage() {
         pinnedIds,
         addingUnder,
       }),
-    [issues, hierarchy, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder],
+    [project.id, issues, hierarchy, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder],
   )
   const issuesById = useMemo(() => new Map(issues.map((issue) => [issue.id, issue])), [issues])
   const neighbours = useMemo(() => siblingNeighbours(rows), [rows])
@@ -262,7 +263,8 @@ export default function ListPage() {
     store.set({ moving: true })
     try {
       const before = issuesById.get(id)
-      const saved = await moveIssue(id, body)
+      // An item listed here from another project is ordered in this project, not in its home project.
+      const saved = await moveIssue(id, before && before.projectId !== project.id ? { ...body, projectId: project.id } : body)
       pin(id)
       const code = codeOf(id)
       if (saved.parentId) expand(saved.parentId)
@@ -290,7 +292,9 @@ export default function ListPage() {
     store.set({ quickAdd: { ...quickAdd, saving: true } })
     const parentId = quickAdd.rowId === 'add:root' ? undefined : quickAdd.rowId.slice('add:'.length)
     try {
-      const created = await createIssue({ projectId: project.id, title, ...(parentId ? { parentId } : {}) })
+      // A child is created in its parent's project, which is another one for an item added here from elsewhere.
+      const parent = parentId ? issuesById.get(parentId) : undefined
+      const created = await createIssue({ projectId: parent?.projectId ?? project.id, title, ...(parentId ? { parentId } : {}) })
       addIssue(created)
       pin(created.id)
       store.set({ quickAdd: { rowId: quickAdd.rowId, text: '', saving: false } })
@@ -359,9 +363,13 @@ export default function ListPage() {
     if (!moveProjectId || !before) return
     const { issue: moved, movedIds } = await moveToProject(moveProjectId, body)
     const target = projects.find((p) => p.id === moved.projectId)
-    const gone = new Set(movedIds)
-    setExpandedIds((current) => new Set([...current].filter((id) => !gone.has(id))))
-    store.set({ selectedIds: new Set([...store.get().selectedIds].filter((id) => !gone.has(id))) })
+    // An item that is still in this project (it was one of its extra items) keeps its expansion and selection.
+    const stays = moved.projectId === project.id || moved.extraProjects.some((p) => p.projectId === project.id)
+    if (!stays) {
+      const gone = new Set(movedIds)
+      setExpandedIds((current) => new Set([...current].filter((id) => !gone.has(id))))
+      store.set({ selectedIds: new Set([...store.get().selectedIds].filter((id) => !gone.has(id))) })
+    }
     setMoveProjectOpen(false)
     setAnnouncement(`${before.key} is now ${moved.key}${target ? ` in ${target.name}` : ''}.`)
     setFocusTree((tick) => tick + 1)

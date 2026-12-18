@@ -17,8 +17,25 @@ export type IssueRow = typeof issue.$inferSelect
  */
 export const rankOrder = sql`${issue.rank} collate "C"`
 
-/** Which issues a query covers: these ids, or every issue in one project. */
+/** Which issues a query covers: these ids, or every issue a project lists (see listedIssueIds). */
 export type IssueScope = string[] | { projectId: string }
+
+/**
+ * A subquery (with bound values) for the ids of every issue a project lists: the issues whose home
+ * it is, plus its extra items (issue_project) and all their descendants. The plain `union` in the
+ * recursive part also makes it safe against parent cycles.
+ */
+export function listedIssueIds(projectId: string): SQL {
+  return sql`(
+    select id from issue where project_id = ${projectId}::uuid
+    union
+    (with recursive extra(id) as (
+       select issue_id from issue_project where project_id = ${projectId}::uuid
+       union
+       select c.id from extra e join issue c on c.parent_id = e.id
+     ) select id from extra)
+  )`
+}
 
 /**
  * Done, total and estimate-sum descendant figures (every depth) per issue. Issues without descendants are
@@ -32,7 +49,7 @@ export async function getRollups(executor: Executor, scope: IssueScope): Promise
         scope.map((id) => sql`${id}::uuid`),
         sql`, `,
       )})`
-    : sql`and i.project_id = ${scope.projectId}::uuid`
+    : sql`and i.parent_id in ${listedIssueIds(scope.projectId)}`
   const result = await executor.execute<{ root: string; total: number; done: number; estimate: number | null }>(sql`
     with recursive tree(root, id, status, estimate) as (
       select i.parent_id, i.id, i.status, i.estimate from issue i where i.parent_id is not null ${filter}

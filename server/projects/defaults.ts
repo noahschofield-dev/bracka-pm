@@ -1,6 +1,6 @@
-import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON } from '../../shared/project.ts'
+import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON, DEFAULT_SECTION_NAME } from '../../shared/project.ts'
 import { db } from '../db/index.ts'
-import { project } from '../db/schema.ts'
+import { project, projectSection } from '../db/schema.ts'
 import type { Executor } from '../hierarchy/queries.ts'
 
 /**
@@ -14,8 +14,9 @@ export const DEFAULT_PROJECT = {
   color: DEFAULT_PROJECT_COLOR,
 } as const
 
-/** Inserts DEFAULT_PROJECT and returns its id. Used by test helpers; production data comes from the migration. */
+/** Inserts DEFAULT_PROJECT with its first section and returns the project id. Used by test helpers; production data comes from the migrations. */
 export async function seedDefaultProject(executor: Executor = db): Promise<string> {
   const [row] = await executor.insert(project).values(DEFAULT_PROJECT).returning({ id: project.id })
+  await executor.insert(projectSection).values({ projectId: row.id, name: DEFAULT_SECTION_NAME, position: 0 })
   return row.id
 }
