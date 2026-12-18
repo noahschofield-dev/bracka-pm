@@ -15,6 +15,27 @@
       "when": 1797459475030,
       "tag": "0001_overjoyed_the_renegades",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797567608888,
+      "tag": "0002_aspiring_hydra",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797567613973,
+      "tag": "0003_seed_default_hierarchy",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797567622170,
+      "tag": "0004_stormy_matthew_murdock",
+      "breakpoints": true
     }
   ]
 }

@@ -178,6 +178,13 @@ body > .e-card.e-cloned-card,
     overflow-wrap: anywhere;
   }
 
+  &__parent {
+    color: $color-text-muted;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.02rem;
+  }
+
   &__footer {
     display: flex;
     align-items: center;
@@ -185,6 +192,12 @@ body > .e-card.e-cloned-card,
     gap: $space-2;
     font-size: 0.6875rem;
     color: $color-text-muted;
+  }
+
+  &__meta {
+    display: inline-flex;
+    align-items: center;
+    gap: $space-1;
   }
 
   &__key {

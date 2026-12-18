@@ -10,6 +10,12 @@ export const ISSUE_STATUS_LABELS: Record<IssueStatus, string> = {
   done: 'Done',
 }
 
+/** Done and total descendant counts (every depth) for an issue that has children. */
+export interface IssueRollup {
+  done: number
+  total: number
+}
+
 /** An issue as returned by the API (dates are ISO strings). */
 export interface Issue {
   id: string
@@ -18,6 +24,14 @@ export interface Issue {
   title: string
   description: string | null
   status: IssueStatus
+  /** The issue's type (see shared/hierarchy.ts). Its level is the type's level. */
+  typeId: string
+  /** The parent issue, which sits on the level directly above. Null when there is none. */
+  parentId: string | null
+  /** Fractional order key (see shared/rank.ts). Compare with plain string order. */
+  rank: string
+  /** Descendant counts, or null when the issue has no descendants. */
+  rollup: IssueRollup | null
   createdAt: string
   updatedAt: string
 }
