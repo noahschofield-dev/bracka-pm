@@ -12,7 +12,7 @@ const b = makeIssue({ id: 'b' })
 
 async function loaded() {
   vi.mocked(api.listIssues).mockResolvedValue([a, b])
-  const hook = renderHook(() => useIssues())
+  const hook = renderHook(() => useIssues('p-brk'))
   await waitFor(() => expect(hook.result.current.loading).toBe(false))
   return hook
 }
@@ -28,7 +28,7 @@ describe('useIssues', () => {
 
   it('shows a load error', async () => {
     vi.mocked(api.listIssues).mockRejectedValue(new Error('boom'))
-    const { result } = renderHook(() => useIssues())
+    const { result } = renderHook(() => useIssues('p-brk'))
     await waitFor(() => expect(result.current.error).toBe('boom'))
   })
 
@@ -100,6 +100,51 @@ describe('useIssues', () => {
     })
     await waitFor(() => expect(api.listIssues).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(result.current.issues[0].status).toBe('todo'))
+  })
+
+  it('E46: moveIssueStatus keeps the server message after the reload finishes', async () => {
+    const { result } = await loaded()
+    vi.mocked(api.updateIssue).mockRejectedValue(new ApiError('This project is archived and read-only', 409))
+    vi.mocked(api.listIssues).mockResolvedValue([a, b])
+    await act(async () => {
+      await result.current.moveIssueStatus('a', 'done')
+    })
+    await waitFor(() => expect(result.current.issues[0].status).toBe('todo'))
+    expect(result.current.error).toContain('This project is archived and read-only')
+  })
+
+  it('E46: moveIssueStatus still shows the server message when the reload fails', async () => {
+    const { result } = await loaded()
+    vi.mocked(api.updateIssue).mockRejectedValue(new ApiError('This project is archived and read-only', 409))
+    vi.mocked(api.listIssues).mockRejectedValue(new Error('reload down'))
+    await act(async () => {
+      await result.current.moveIssueStatus('a', 'done')
+    })
+    expect(result.current.error).toBe('Could not move the issue: This project is archived and read-only')
+  })
+
+  it('E46: a newer load that starts before the move reload finishes wins; the stale message is not set', async () => {
+    const { result } = await loaded()
+    vi.mocked(api.updateIssue).mockRejectedValue(new ApiError('This project is archived and read-only', 409))
+    let resolveFirst!: (v: (typeof a)[]) => void
+    vi.mocked(api.listIssues)
+      .mockReturnValueOnce(new Promise((r) => (resolveFirst = r)))
+      .mockResolvedValueOnce([a, b])
+    let pending!: Promise<void>
+    await act(async () => {
+      pending = result.current.moveIssueStatus('a', 'done')
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(api.listIssues).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      await result.current.reload()
+    })
+    await act(async () => {
+      resolveFirst([a, b])
+      await pending
+    })
+    expect(result.current.error).toBeNull()
+    expect(result.current.issues[0].status).toBe('todo')
   })
 
   it('moveIssueStatus sets the status and PATCHes only the status', async () => {

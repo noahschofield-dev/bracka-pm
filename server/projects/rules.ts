@@ -1,0 +1,158 @@
+// Project rules: archived projects are read-only, keys are unique (current and retired),
+// numbers are handed out from the project's counter, and a subtree can move between projects.
+// Callers run these inside withHierarchyLock where the spec says so.
+import { and, asc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
+import type { MoveToProjectBody } from '../../shared/issue.ts'
+import { issueKey } from '../../shared/issue.ts'
+import { issue, issueKeyAlias, project, projectKeyAlias } from '../db/schema.ts'
+import type { Executor } from '../hierarchy/queries.ts'
+import { HierarchyRuleError, type Tx } from '../hierarchy/rules.ts'
+
+const archivedMessage = (name: string) => `${name} is archived, so it can't be changed. Restore it first.`
+
+function ruleError(message: string, field?: string): HierarchyRuleError {
+  return new HierarchyRuleError(message, { field })
+}
+
+/** The project must exist and not be archived. `field` names the request field in the error. */
+export async function assertProjectActive(executor: Executor, projectId: string, field?: string): Promise<void> {
+  const [found] = await executor
+    .select({ name: project.name, archivedAt: project.archivedAt })
+    .from(project)
+    .where(eq(project.id, projectId))
+  if (!found) throw ruleError('Project not found', field)
+  if (found.archivedAt) throw ruleError(archivedMessage(found.name), field)
+}
+
+/** Refuses when any of these issues is in an archived project. Ids that don't exist are ignored. */
+export async function assertIssuesWritable(executor: Executor, ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  const [archived] = await executor
+    .select({ name: project.name })
+    .from(issue)
+    .innerJoin(project, eq(project.id, issue.projectId))
+    .where(and(inArray(issue.id, ids), isNotNull(project.archivedAt)))
+    .limit(1)
+  if (archived) throw ruleError(archivedMessage(archived.name))
+}
+
+/** I7: a key can't be the current or retired key of another project. `key` is already upper case. */
+export async function assertKeyAvailable(executor: Executor, key: string, projectId?: string): Promise<void> {
+  const [current] = await executor
+    .select({ name: project.name })
+    .from(project)
+    .where(projectId ? and(eq(project.key, key), ne(project.id, projectId)) : eq(project.key, key))
+  if (current) throw ruleError(`The key "${key}" is already used by ${current.name}.`, 'key')
+
+  const [retired] = await executor
+    .select({ name: project.name })
+    .from(projectKeyAlias)
+    .innerJoin(project, eq(project.id, projectKeyAlias.projectId))
+    .where(
+      projectId
+        ? and(eq(projectKeyAlias.key, key), ne(projectKeyAlias.projectId, projectId))
+        : eq(projectKeyAlias.key, key),
+    )
+  if (retired) {
+    throw ruleError(
+      `The key "${key}" used to belong to ${retired.name}, and its old links still use it. Choose another key.`,
+      'key',
+    )
+  }
+}
+
+/**
+ * Reserves `count` numbers in the project and returns the first. One UPDATE, so it takes the
+ * project's row lock and rolls back with the transaction. It leaves `updated_at` alone.
+ */
+export async function allocateNumbers(executor: Executor, projectId: string, count: number): Promise<number> {
+  const [row] = await executor
+    .update(project)
+    .set({ nextNumber: sql`${project.nextNumber} + ${count}` })
+    .where(eq(project.id, projectId))
+    .returning({ nextNumber: project.nextNumber })
+  if (!row) throw ruleError('Project not found', 'projectId')
+  return row.nextNumber - count
+}
+
+/**
+ * Moves an issue and all its descendants to another project, in the caller's transaction (which
+ * holds the hierarchy lock). Returns the moved ids, root first. Ranks don't change.
+ */
+export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProjectBody): Promise<string[]> {
+  const [current] = await tx
+    .select({
+      id: issue.id,
+      number: issue.number,
+      parentId: issue.parentId,
+      projectId: issue.projectId,
+      projectKey: project.key,
+      projectName: project.name,
+      archivedAt: project.archivedAt,
+    })
+    .from(issue)
+    .innerJoin(project, eq(project.id, issue.projectId))
+    .where(eq(issue.id, id))
+  if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
+  if (current.archivedAt) throw ruleError(archivedMessage(current.projectName))
+
+  const [target] = await tx.select().from(project).where(eq(project.id, body.projectId))
+  if (!target) throw ruleError('Project not found', 'projectId')
+  if (target.archivedAt) throw ruleError(archivedMessage(target.name), 'projectId')
+
+  const key = issueKey(current.projectKey, current.number)
+  if (target.id === current.projectId) throw ruleError(`${key} is already in ${current.projectName}.`, 'projectId')
+
+  if (current.parentId && body.detach !== true) {
+    const [parent] = await tx
+      .select({ number: issue.number })
+      .from(issue)
+      .where(eq(issue.id, current.parentId))
+    const parentKey = parent ? issueKey(current.projectKey, parent.number) : 'its parent'
+    throw ruleError(
+      `${key} is under ${parentKey}, which stays in ${current.projectName}. Moving it removes that link.`,
+      'detach',
+    )
+  }
+
+  // The whole subtree, cycle-safe, ordered by depth and then rank so the root gets the lowest number.
+  const tree = await tx.execute<{ id: string }>(sql`
+    with recursive tree(id, depth) as (
+      select i.id, 0 from issue i where i.id = ${id}::uuid
+      union all
+      select c.id, t.depth + 1 from tree t join issue c on c.parent_id = t.id
+    ) cycle id set is_cycle using path
+    select i.id
+    from tree t join issue i on i.id = t.id
+    where not t.is_cycle
+    order by t.depth, i.rank collate "C", i.id
+  `)
+  const ids = tree.rows.map((row) => row.id)
+
+  // Lock in id order, like the bulk edit, so the two can't deadlock.
+  await tx.select({ id: issue.id }).from(issue).where(inArray(issue.id, ids)).orderBy(asc(issue.id)).for('update')
+
+  const oldNumbers = await tx
+    .select({ id: issue.id, number: issue.number })
+    .from(issue)
+    .where(inArray(issue.id, ids))
+  await tx.insert(issueKeyAlias).values(
+    oldNumbers.map((row) => ({ projectId: current.projectId, number: row.number, issueId: row.id })),
+  )
+
+  const first = await allocateNumbers(tx, target.id, ids.length)
+  const values = sql.join(
+    ids.map((issueId, index) => sql`(${issueId}::uuid, ${first + index}::int)`),
+    sql`, `,
+  )
+  await tx.execute(sql`
+    update issue
+    set project_id = ${target.id}::uuid,
+        number = v.number,
+        updated_at = now(),
+        parent_id = case when issue.id = ${id}::uuid then null else issue.parent_id end
+    from (values ${values}) as v(id, number)
+    where issue.id = v.id
+  `)
+  return ids
+}

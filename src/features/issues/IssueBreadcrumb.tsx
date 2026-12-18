@@ -1,5 +1,5 @@
 import { findType, type Hierarchy } from '../../../shared/hierarchy.ts'
-import { issueKey, type Issue } from '../../../shared/issue.ts'
+import type { Issue } from '../../../shared/issue.ts'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
 
 interface IssueBreadcrumbProps {
@@ -21,7 +21,7 @@ export default function IssueBreadcrumb({ ancestors, hierarchy, onOpenIssue }: I
             <li key={ancestor.id}>
               <button type="button" title={ancestor.title} onClick={() => onOpenIssue(ancestor.id)}>
                 {type && <IssueTypeIcon icon={type.icon} color={type.color} />}
-                {issueKey(ancestor.number)}
+                {ancestor.key}
               </button>
             </li>
           )

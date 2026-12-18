@@ -4,15 +4,16 @@
 //   afterAll(closeDatabase)
 //   const { cookie } = await signUp()
 //   const res = await api('/api/issues', { cookie })
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { app } from '../app.ts'
 import { auth } from '../auth.ts'
 import { db, pool } from '../db/index.ts'
 import { seedDefaultHierarchy } from '../hierarchy/defaults.ts'
-import { issueType } from '../db/schema.ts'
+import { issueType, project } from '../db/schema.ts'
+import { seedDefaultProject } from '../projects/defaults.ts'
 import { assertTestDatabaseName } from './test-database.ts'
 
-/** Empties every table in the public schema, then re-seeds the default hierarchy. Refuses to run on any database not named *_test. */
+/** Empties every table in the public schema, then re-seeds the default hierarchy and the default project (BRK). Refuses to run on any database not named *_test. */
 export async function resetDatabase(): Promise<void> {
   const current = await db.execute<{ name: string }>(sql`select current_database() as name`)
   assertTestDatabaseName(current.rows[0].name)
@@ -23,6 +24,13 @@ export async function resetDatabase(): Promise<void> {
   const list = tables.rows.map((t) => `"public"."${t.tablename.replace(/"/g, '""')}"`).join(', ')
   await db.execute(sql.raw(`TRUNCATE ${list} RESTART IDENTITY CASCADE`))
   await seedDefaultHierarchy()
+  await seedDefaultProject()
+}
+
+/** The id of the seeded default project (key BRK). Call it after resetDatabase(). */
+export async function defaultProjectId(): Promise<string> {
+  const [row] = await db.select({ id: project.id }).from(project).where(eq(project.key, 'BRK'))
+  return row.id
 }
 
 export type DefaultTypeName = 'Epic' | 'Story' | 'Task' | 'Bug' | 'Sub-task'

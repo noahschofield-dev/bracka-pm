@@ -138,7 +138,7 @@ describe('E48: refusals', () => {
     const user = await renderLoaded()
     vi.mocked(api.updateLevel).mockRejectedValue(
       new ApiError("Can't move the \"Standard\" level there: 2 issues would no longer be one level below their parent.", 400, {
-        conflicts: { count: 4, issues: [{ id: 'x', number: 3, title: 'Alpha' }, { id: 'y', number: 8, title: 'Beta' }] },
+        conflicts: { count: 4, issues: [{ id: 'x', key: 'BRK-3', number: 3, title: 'Alpha' }, { id: 'y', key: 'BRK-8', number: 8, title: 'Beta' }] },
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Move level Standard up' }))

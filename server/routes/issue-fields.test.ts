@@ -3,13 +3,14 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable, label, user } from '../db/schema.ts'
-import { api, body, closeDatabase, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createIssue, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
 afterAll(closeDatabase)
 
-const post = (cookie: string, payload: unknown) => api('/api/issues', { ...send('POST', payload), cookie })
+const post = async (cookie: string, payload: object) =>
+  api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), ...payload }), cookie })
 const patch = (cookie: string, id: string, payload: unknown) =>
   api(`/api/issues/${id}`, { ...send('PATCH', payload), cookie })
 const meId = async (cookie: string) =>
@@ -73,7 +74,7 @@ describe('E4-E11: create', () => {
       title: 'Full', description: '<p>Hi <strong>there</strong></p>', descriptionFormat: 'html', assigneeId: aId,
       reporterId: bId, priority: 'low', startDate: '2026-12-31', dueDate: '2027-01-15', labels: ['One', 'Two'], estimate: 8,
     })
-    const again = await api('/api/issues', { cookie: a.cookie })
+    const again = await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie: a.cookie })
     const listed = (await body<{ issues: Issue[] }>(again)).issues.find((x) => x.id === i.id)
     expect(listed?.startDate).toBe('2026-12-31')
   })
@@ -284,7 +285,7 @@ describe('E24-E29: patch', () => {
     const bId = await meId(b.cookie)
     const i = await createIssue(a.cookie, { title: 't', assigneeId: bId, reporterId: bId })
     await db.delete(user).where(eq(user.id, bId))
-    const res = await api('/api/issues', { cookie: a.cookie })
+    const res = await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie: a.cookie })
     const found = (await body<{ issues: Issue[] }>(res)).issues.find((x) => x.id === i.id)
     expect(found?.assigneeId).toBeNull()
     expect(found?.reporterId).toBeNull()
@@ -314,7 +315,7 @@ describe('E30: roll-up estimates', () => {
     await createIssue(cookie, { title: 'B', parentId: epic.id })
     await createIssue(cookie, { title: 'A1', parentId: a.id, typeId: ids['Sub-task'], estimate: 2 })
     await createIssue(cookie, { title: 'A2', parentId: a.id, typeId: ids['Sub-task'], status: 'done' })
-    const all = (await body<{ issues: Issue[] }>(await api('/api/issues', { cookie }))).issues
+    const all = (await body<{ issues: Issue[] }>(await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie }))).issues
     const byTitle = (t: string) => all.find((i) => i.title === t)!
     expect(byTitle('Epic').rollup).toEqual({ done: 1, total: 4, estimate: 5 })
     expect(byTitle('A').rollup).toEqual({ done: 1, total: 2, estimate: 2 })
@@ -326,7 +327,7 @@ describe('E30: roll-up estimates', () => {
     const ids = await defaultTypeIds()
     const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic, estimate: 9 })
     await createIssue(cookie, { title: 'A', parentId: epic.id })
-    const all = (await body<{ issues: Issue[] }>(await api('/api/issues', { cookie }))).issues
+    const all = (await body<{ issues: Issue[] }>(await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie }))).issues
     expect(all.find((i) => i.title === 'Epic')!.rollup).toEqual({ done: 0, total: 1, estimate: null })
   })
 })

@@ -23,7 +23,7 @@ import {
 import { issueKey } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
-import { hierarchyLevel, issue, issueType } from '../db/schema.ts'
+import { hierarchyLevel, issue, issueType, project } from '../db/schema.ts'
 import { conflictsFor, getAncestors, rankOrder, type Executor, type IssueRow } from './queries.ts'
 
 /** The Postgres advisory lock that serializes every hierarchy and tree write. */
@@ -123,9 +123,28 @@ export async function loadTypeLinks(executor: Executor): Promise<TypeLink[]> {
   }))
 }
 
-async function getIssueRow(executor: Executor, id: string): Promise<IssueRow | null> {
-  const [row] = await executor.select().from(issue).where(eq(issue.id, id))
-  return row ?? null
+/** An issue row plus its project's current key, for messages. */
+type KeyedIssueRow = IssueRow & { projectKey: string }
+
+async function getIssueRow(executor: Executor, id: string): Promise<KeyedIssueRow | null> {
+  const [row] = await executor
+    .select({ issue, projectKey: project.key })
+    .from(issue)
+    .innerJoin(project, eq(project.id, issue.projectId))
+    .where(eq(issue.id, id))
+  return row ? { ...row.issue, projectKey: row.projectKey } : null
+}
+
+/** A parent (or sibling) must be in the same project as the issue. Checked before the level rule. */
+function assertSameProject(subjectProjectId: string, other: KeyedIssueRow, field: string, what: 'parent' | 'sibling'): void {
+  if (other.projectId === subjectProjectId) return
+  const key = issueKey(other.projectKey, other.number)
+  throw ruleError(
+    what === 'parent'
+      ? `${key} is in another project. A parent must be in the same project.`
+      : `${key} is in another project.`,
+    field,
+  )
 }
 
 /** Issues that are on one side of the given type links (children, parents, or both). */
@@ -154,7 +173,7 @@ async function linkedConflicts(
 export function assertParentAllowed(
   h: Hierarchy,
   typeId: string,
-  parent: { number: number; typeId: string },
+  parent: { key: string; typeId: string },
 ): void {
   const type = findType(h, typeId)
   if (!type) throw ruleError('Issue type not found', 'typeId')
@@ -168,19 +187,19 @@ export function assertParentAllowed(
   if (!parentType || !isParentLevel(type.levelIndex, parentType.levelIndex)) {
     const parentLevel = parentType ? h.levels[parentType.levelIndex].name : 'unknown'
     throw ruleError(
-      `${issueKey(parent.number)} is on the "${parentLevel}" level. A ${type.type.name}'s parent must be on the "${h.levels[type.levelIndex - 1].name}" level.`,
+      `${parent.key} is on the "${parentLevel}" level. A ${type.type.name}'s parent must be on the "${h.levels[type.levelIndex - 1].name}" level.`,
       'parentId',
     )
   }
 }
 
 /** An issue can't be its own parent or sit under one of its own descendants. */
-export async function assertNoCycle(executor: Executor, subject: IssueRow, parentId: string): Promise<void> {
+export async function assertNoCycle(executor: Executor, subject: KeyedIssueRow, parentId: string): Promise<void> {
   const cycle =
     parentId === subject.id || (await getAncestors(executor, parentId)).some((a) => a.id === subject.id)
   if (cycle) {
     throw ruleError(
-      `${issueKey(subject.number)} can't be its own parent or sit under one of its own descendants.`,
+      `${issueKey(subject.projectKey, subject.number)} can't be its own parent or sit under one of its own descendants.`,
       'parentId',
     )
   }
@@ -190,9 +209,9 @@ export async function assertNoCycle(executor: Executor, subject: IssueRow, paren
 export async function assertTypeChangeAllowed(
   executor: Executor,
   h: Hierarchy,
-  subject: IssueRow,
+  subject: KeyedIssueRow,
   newTypeId: string,
-  parent: IssueRow | null,
+  parent: KeyedIssueRow | null,
 ): Promise<void> {
   const target = findType(h, newTypeId)
   if (!target) throw ruleError('Issue type not found', 'typeId')
@@ -211,20 +230,27 @@ export async function assertTypeChangeAllowed(
   if (!parentBroken && brokenChildren.length === 0) return
 
   const parts: string[] = []
-  if (parentBroken && parent) parts.push(`its parent ${issueKey(parent.number)} would no longer be one level up`)
+  if (parentBroken && parent) parts.push(`its parent ${issueKey(parent.projectKey, parent.number)} would no longer be one level up`)
   if (brokenChildren.length > 0) {
-    const keys = brokenChildren.slice(0, 5).map((child) => issueKey(child.number))
+    const keys = brokenChildren.slice(0, 5).map((child) => issueKey(subject.projectKey, child.number))
     const more = brokenChildren.length - keys.length
     parts.push(
       `${plural(brokenChildren.length, 'child issue')} would no longer be one level down (${keys.join(', ')}${more > 0 ? `, and ${more} more` : ''})`,
     )
   }
   const refs: IssueRef[] = [
-    ...(parentBroken && parent ? [{ id: parent.id, number: parent.number, title: parent.title }] : []),
-    ...brokenChildren.map(({ id, number, title }) => ({ id, number, title })),
+    ...(parentBroken && parent
+      ? [{ id: parent.id, key: issueKey(parent.projectKey, parent.number), number: parent.number, title: parent.title }]
+      : []),
+    ...brokenChildren.map(({ id, number, title }) => ({
+      id,
+      key: issueKey(subject.projectKey, number),
+      number,
+      title,
+    })),
   ].sort((a, b) => a.number - b.number)
   throw new HierarchyRuleError(
-    `Can't change ${issueKey(subject.number)} to ${target.type.name}: ${parts.join('; ')}. Remove those links first.`,
+    `Can't change ${issueKey(subject.projectKey, subject.number)} to ${target.type.name}: ${parts.join('; ')}. Remove those links first.`,
     {
       field: 'typeId',
       conflicts: { count: refs.length, issues: refs.slice(0, CONFLICT_LIST_LIMIT) },
@@ -235,14 +261,15 @@ export async function assertTypeChangeAllowed(
 /** Steps 2 to 4 of creating an issue: finds the parent and type, and checks D1. */
 export async function resolveCreateType(
   executor: Executor,
-  input: { typeId?: string; parentId?: string },
+  input: { projectId: string; typeId?: string; parentId?: string },
 ): Promise<{ typeId: string; parentId: string | null }> {
   const h = await loadHierarchy(executor)
 
-  let parent: IssueRow | null = null
+  let parent: KeyedIssueRow | null = null
   if (input.parentId) {
     parent = await getIssueRow(executor, input.parentId)
     if (!parent) throw ruleError('Parent issue not found', 'parentId')
+    assertSameProject(input.projectId, parent, 'parentId', 'parent')
   }
 
   let type: IssueType
@@ -254,7 +281,7 @@ export async function resolveCreateType(
     const parentType = findType(h, parent.typeId)
     const below = parentType ? h.levels[parentType.levelIndex + 1] : undefined
     if (!below) {
-      throw ruleError(`${issueKey(parent.number)} is on the bottom level, so it can't have child issues.`, 'parentId')
+      throw ruleError(`${issueKey(parent.projectKey, parent.number)} is on the bottom level, so it can't have child issues.`, 'parentId')
     }
     if (below.types.length === 0) throw ruleError(`The "${below.name}" level has no issue types yet.`, 'typeId')
     type = below.types[0]
@@ -264,7 +291,7 @@ export async function resolveCreateType(
     type = fallback
   }
 
-  if (parent) assertParentAllowed(h, type.id, parent)
+  if (parent) assertParentAllowed(h, type.id, { key: issueKey(parent.projectKey, parent.number), typeId: parent.typeId })
   return { typeId: type.id, parentId: parent?.id ?? null }
 }
 
@@ -285,10 +312,11 @@ export async function checkIssueUpdate(
   if (body.typeId !== undefined && !newType) throw ruleError('Issue type not found', 'typeId')
 
   // The parent the issue will have after the update.
-  let parent: IssueRow | null = null
+  let parent: KeyedIssueRow | null = null
   if (typeof body.parentId === 'string') {
     parent = await getIssueRow(executor, body.parentId)
     if (!parent) throw ruleError('Parent issue not found', 'parentId')
+    assertSameProject(current.projectId, parent, 'parentId', 'parent')
     await assertNoCycle(executor, current, body.parentId)
   } else if (body.parentId === undefined && current.parentId) {
     parent = await getIssueRow(executor, current.parentId)
@@ -298,7 +326,10 @@ export async function checkIssueUpdate(
   if (newType && newType.levelIndex !== currentType?.levelIndex) {
     await assertTypeChangeAllowed(executor, h, current, newType.type.id, parent)
   } else if (typeof body.parentId === 'string' && parent) {
-    assertParentAllowed(h, newType?.type.id ?? current.typeId, parent)
+    assertParentAllowed(h, newType?.type.id ?? current.typeId, {
+      key: issueKey(parent.projectKey, parent.number),
+      typeId: parent.typeId,
+    })
   }
 }
 
@@ -346,29 +377,40 @@ export async function planMove(
   if (typeof body.parentId === 'string') {
     const parent = await getIssueRow(executor, body.parentId)
     if (!parent) throw ruleError('Parent issue not found', 'parentId')
+    assertSameProject(current.projectId, parent, 'parentId', 'parent')
     await assertNoCycle(executor, current, body.parentId)
-    assertParentAllowed(await loadHierarchy(executor), current.typeId, parent)
+    assertParentAllowed(await loadHierarchy(executor), current.typeId, {
+      key: issueKey(parent.projectKey, parent.number),
+      typeId: parent.typeId,
+    })
   }
 
   const siblingField = body.afterId ? 'afterId' : 'beforeId'
   const siblingId = body.afterId ?? body.beforeId
-  let sibling: IssueRow | null = null
+  let sibling: KeyedIssueRow | null = null
   if (siblingId) {
     sibling = await getIssueRow(executor, siblingId)
     if (!sibling) throw ruleError('Sibling issue not found', siblingField)
     if (sibling.id === current.id) throw ruleError("An issue can't be placed next to itself.", siblingField)
+    assertSameProject(current.projectId, sibling, siblingField, 'sibling')
     if ((sibling.parentId ?? null) !== targetParentId) {
-      throw ruleError(`${issueKey(sibling.number)} doesn't have the same parent.`, siblingField)
+      throw ruleError(`${issueKey(sibling.projectKey, sibling.number)} doesn't have the same parent.`, siblingField)
     }
   }
 
-  let placeAfter = body.afterId ? sibling : null
+  let placeAfter: { rank: string } | null = body.afterId ? sibling : null
   if (!sibling) {
     // Neither given: go after the last sibling under the target parent.
     const [last] = await executor
       .select()
       .from(issue)
-      .where(and(targetParentId ? eq(issue.parentId, targetParentId) : isNull(issue.parentId), ne(issue.id, id)))
+      .where(
+        and(
+          targetParentId ? eq(issue.parentId, targetParentId) : isNull(issue.parentId),
+          eq(issue.projectId, current.projectId),
+          ne(issue.id, id),
+        ),
+      )
       .orderBy(sql`${rankOrder} desc`)
       .limit(1)
     if (!last) return { parentId: targetParentId, rank: current.rank }
@@ -380,7 +422,7 @@ export async function planMove(
     return { parentId: targetParentId, rank: rankBetween(placeAfter.rank, next) }
   }
   // beforeId: sibling is set here.
-  const before = sibling as IssueRow
+  const before = sibling as KeyedIssueRow
   const previous = await neighbourRank(executor, before.rank, 'previous', id)
   return { parentId: targetParentId, rank: rankBetween(previous, before.rank) }
 }

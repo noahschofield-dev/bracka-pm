@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import PageButton from '../../components/Buttons/PageButton'
 import type { HierarchyConflicts } from '../../../shared/hierarchy.ts'
-import { issueKey } from '../../../shared/issue.ts'
 import './ConflictAlert.scss'
 
 interface ConflictAlertProps {
@@ -33,7 +32,7 @@ export default function ConflictAlert({ message, conflicts, onDismiss }: Conflic
         <ul className="conflict-alert__list" aria-label="Affected issues">
           {conflicts.issues.map((issue) => (
             <li key={issue.id}>
-              {issueKey(issue.number)} {issue.title}
+              {issue.key} {issue.title}
             </li>
           ))}
           {hidden > 0 && <li className="conflict-alert__more">and {hidden} more</li>}

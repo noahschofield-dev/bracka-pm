@@ -14,14 +14,15 @@ import {
   ISSUE_PRIORITIES,
   ISSUE_PRIORITY_LABELS,
   ISSUE_TITLE_MAX,
-  issueKey,
   type Issue,
   type IssuePriority,
   type NewIssue,
 } from '../../../shared/issue.ts'
+import type { Project } from '../../../shared/project.ts'
 import type { UserSummary } from '../../../shared/user.ts'
 import { ApiError } from '../../lib/api'
-import { createIssue } from './api'
+import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
+import { createIssue, listIssues } from './api'
 import {
   DescriptionEditor,
   DateInput,
@@ -40,6 +41,11 @@ interface CreateIssueModalProps {
   onClose: () => void
   onCreated: (issue: Issue, opts: { keepOpen: boolean }) => void
   hierarchy: Hierarchy | null
+  /** Every project. Only the active ones can be chosen. */
+  projects: Project[]
+  /** The project being viewed: the default choice. */
+  project: Project
+  /** The current project's issues, for the parent choices. */
   issues: Issue[]
   /** Null when the people couldn't be loaded. */
   users: UserSummary[] | null
@@ -52,6 +58,7 @@ interface CreateIssueModalProps {
 const FORM_ID = 'create-issue-form'
 
 interface FormValues {
+  projectId: string
   typeId: string
   title: string
   description: string
@@ -71,6 +78,13 @@ const priorityOptions = ISSUE_PRIORITIES.map((value) => ({
   icon: <PriorityIcon priority={value} />,
 }))
 
+/** Another project's issues, loaded for the parent choices. */
+interface OtherProjectIssues {
+  projectId: string
+  status: 'loading' | 'ready' | 'failed'
+  issues: Issue[]
+}
+
 const sameLabels = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i])
 
 /**
@@ -82,6 +96,8 @@ export default function CreateIssueModal({
   onClose,
   onCreated,
   hierarchy,
+  projects,
+  project,
   issues,
   users,
   labels,
@@ -97,6 +113,8 @@ export default function CreateIssueModal({
   const [initial] = useState<FormValues>(() => {
     const first = allowedTypeIds?.[0]
     return {
+      // A child is always in its parent's project.
+      projectId: presetParent?.projectId ?? project.id,
       typeId: first ?? (hierarchy ? (defaultType(hierarchy)?.id ?? '') : ''),
       title: '',
       description: '',
@@ -118,6 +136,9 @@ export default function CreateIssueModal({
   const [saving, setSaving] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [announcement, setAnnouncement] = useState('')
+  const [other, setOther] = useState<OtherProjectIssues | null>(null)
+  // Only the newest request for another project's issues counts.
+  const otherRequest = useRef(0)
   const savingRef = useRef(false)
   const titleRef = useRef<HTMLInputElement>(null)
   const discardRef = useRef<HTMLDivElement>(null)
@@ -135,6 +156,7 @@ export default function CreateIssueModal({
   }, [confirmDiscard])
 
   const dirty =
+    values.projectId !== initial.projectId ||
     values.typeId !== initial.typeId ||
     values.title !== initial.title ||
     !isBlankHtml(values.description) ||
@@ -161,10 +183,39 @@ export default function CreateIssueModal({
     titleRef.current?.focus()
   }
 
+  function onProjectChange(projectId: string) {
+    if (projectId === values.projectId) return
+    // The old parent belongs to the old project.
+    setValues((current) => ({ ...current, projectId, parentId: null }))
+    const request = ++otherRequest.current
+    if (projectId === project.id) {
+      setOther(null)
+      return
+    }
+    setOther({ projectId, status: 'loading', issues: [] })
+    listIssues(projectId).then(
+      (loaded) => {
+        if (request === otherRequest.current) setOther({ projectId, status: 'ready', issues: loaded })
+      },
+      () => {
+        if (request === otherRequest.current) setOther({ projectId, status: 'failed', issues: [] })
+      },
+    )
+  }
+
+  /** The issues the parent can be picked from: this project's, or the chosen project's once loaded. */
+  const otherIssues = other?.issues
+  const parentSource = useMemo(
+    () => (values.projectId === project.id ? issues : (otherIssues ?? [])),
+    [values.projectId, project.id, issues, otherIssues],
+  )
+  const parentLoading = values.projectId !== project.id && other?.status === 'loading'
+  const parentFailed = values.projectId !== project.id && other?.status === 'failed'
+
   function onTypeChange(typeId: string) {
     setValues((current) => {
       let parentId = current.parentId
-      if (hierarchy && parentId && !parentOptions(issues, hierarchy, typeId).some((o) => o.id === parentId)) {
+      if (hierarchy && parentId && !parentOptions(parentSource, hierarchy, typeId).some((o) => o.id === parentId)) {
         parentId = null
       }
       return { ...current, typeId, parentId }
@@ -172,8 +223,8 @@ export default function CreateIssueModal({
   }
 
   const parentChoices = useMemo(
-    () => (hierarchy && values.typeId ? parentOptions(issues, hierarchy, values.typeId) : []),
-    [hierarchy, issues, values.typeId],
+    () => (hierarchy && values.typeId ? parentOptions(parentSource, hierarchy, values.typeId) : []),
+    [hierarchy, parentSource, values.typeId],
   )
   const topLevel = hierarchy !== null && values.typeId !== '' && typesOnLevelAbove(hierarchy, values.typeId).length === 0
   const typeKnown = hierarchy !== null && findType(hierarchy, values.typeId) !== null
@@ -198,7 +249,7 @@ export default function CreateIssueModal({
       return
     }
 
-    const payload: NewIssue = { title, priority: values.priority }
+    const payload: NewIssue = { projectId: values.projectId, title, priority: values.priority }
     if (hierarchy && typeKnown) payload.typeId = values.typeId
     if (values.parentId) payload.parentId = values.parentId
     if (peopleReady && values.assigneeId) payload.assigneeId = values.assigneeId
@@ -220,13 +271,14 @@ export default function CreateIssueModal({
       if (createAnother) {
         setValues((current) => ({
           ...initial,
+          projectId: current.projectId,
           typeId: current.typeId,
           parentId: current.parentId,
           assigneeId: current.assigneeId,
           reporterId: meId,
         }))
         setEditorKey((key) => key + 1)
-        setAnnouncement(`${issueKey(created.number)} created.`)
+        setAnnouncement(`${created.key} created.`)
         titleRef.current?.focus()
       }
     } catch (err) {
@@ -253,6 +305,14 @@ export default function CreateIssueModal({
   const errorFor = (...fields: string[]) => fields.map((f) => fieldErrors[f]).find(Boolean) ?? null
   const peopleHint = !peopleReady ? <p className="create-issue-form__hint">People couldn&apos;t be loaded</p> : null
   const userList = users ?? []
+  // Active projects only (plus the chosen one, which is the parent's project in "Add child issue" mode).
+  const projectOptions = projects
+    .filter((p) => p.archivedAt === null || p.id === values.projectId)
+    .map((p) => ({
+      value: p.id,
+      label: p.name,
+      icon: <IssueTypeIcon icon={p.icon} color={p.color} />,
+    }))
 
   const footer = confirmDiscard ? (
     <div ref={discardRef} className="create-issue-discard" role="alert">
@@ -276,6 +336,16 @@ export default function CreateIssueModal({
     <Modal open={open} onClose={requestClose} title="Create issue" width={720} footer={footer}>
       <form id={FORM_ID} onSubmit={onSubmit} onKeyDown={onFormKeyDown} className="create-issue-form" noValidate>
         {formError && <p className="create-issue-form__error" role="alert">{formError}</p>}
+
+        <FormField label="Project" htmlFor="issue-project" error={errorFor('projectId')}>
+          <OptionSelect
+            id="issue-project"
+            options={projectOptions}
+            value={values.projectId}
+            onChange={onProjectChange}
+            disabled={presetParent !== undefined}
+          />
+        </FormField>
 
         <FormField label="Type" htmlFor="issue-type" error={errorFor('typeId')}>
           {hierarchy ? (
@@ -315,8 +385,14 @@ export default function CreateIssueModal({
               options={parentChoices}
               value={values.parentId}
               onChange={(id) => set('parentId', id)}
-              disabled={!hierarchy}
+              disabled={!hierarchy || parentLoading || parentFailed}
             />
+          )}
+          {parentLoading && <p className="create-issue-form__hint" role="status">Loading that project&apos;s issues…</p>}
+          {parentFailed && (
+            <p className="create-issue-form__hint">
+              Couldn&apos;t load that project&apos;s issues. You can set a parent later.
+            </p>
           )}
         </FormField>
 

@@ -1,20 +1,29 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { PlusIcon, RowsIcon } from '@phosphor-icons/react'
 import PageButton from '../components/Buttons/PageButton'
 import KanbanBoard from '../components/KanbanBoard/KanbanBoard'
 import PageHeader from '../components/PageHeader/PageHeader'
 import CreateIssueModal from '../features/issues/CreateIssueModal'
 import IssueDetailsPanel from '../features/issues/IssueDetailsPanel'
+import MoveToProjectModal from '../features/issues/MoveToProjectModal'
+import { useCurrentProject, useProjects } from '../features/projects/projectsContext'
 import { useIssueLookups } from '../features/issues/useIssueLookups'
 import { useIssues } from '../features/issues/useIssues'
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut'
-import type { Issue } from '../../shared/issue.ts'
+import type { Issue, MoveToProjectBody } from '../../shared/issue.ts'
 import { computeRollups } from '../../shared/rollup.ts'
 import { readGroupBy, writeGroupBy, type GroupBy } from './boardPrefs'
 import './BoardPage.scss'
 
 export default function BoardPage() {
-  const { issues, loading, error, setError, addIssue, updateIssue, moveIssueStatus } = useIssues()
+  const project = useCurrentProject()
+  const { projects } = useProjects()
+  const { issues, loading, error, setError, addIssue, updateIssue, moveIssueStatus, moveToProject } = useIssues(
+    project.id,
+  )
+  // An archived project can be read but not changed.
+  const readOnly = project.archivedAt !== null
   const { hierarchy, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
   const [groupBy, setGroupBy] = useState<GroupBy>(readGroupBy)
   const [createOpen, setCreateOpen] = useState(false)
@@ -26,6 +35,17 @@ export default function BoardPage() {
   // contents don't vanish while the panel slides shut.
   const [detailsId, setDetailsId] = useState<string | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [moveId, setMoveId] = useState<string | null>(null)
+  const [moveOpen, setMoveOpen] = useState(false)
+  // Shown after an issue is created in, or moved to, another project.
+  const [notice, setNotice] = useState<{ text: string; to: string } | null>(null)
+  const boardRef = useRef<HTMLDivElement>(null)
+  const [focusBoard, setFocusBoard] = useState(0)
+
+  // After a move the issue is gone from this board, so focus goes to the board itself (once the dialog has closed).
+  useEffect(() => {
+    if (focusBoard > 0) boardRef.current?.focus()
+  }, [focusBoard])
 
   const rollups = useMemo(() => computeRollups(issues), [issues])
 
@@ -38,7 +58,30 @@ export default function BoardPage() {
   function onCreated(issue: Issue, { keepOpen }: { keepOpen: boolean }) {
     addIssue(issue)
     addLabels(issue.labels)
+    if (issue.projectId !== project.id) {
+      const target = projects.find((p) => p.id === issue.projectId)
+      if (target) setNotice({ text: `${issue.key} was created in ${target.name}.`, to: `/p/${target.key}/board` })
+    }
     if (!keepOpen) setCreateOpen(false)
+  }
+
+  function openMoveToProject(id: string) {
+    setMoveId(id)
+    setMoveOpen(true)
+  }
+
+  async function onMoveToProject(body: MoveToProjectBody) {
+    const before = issues.find((issue) => issue.id === moveId)
+    if (!moveId || !before) return
+    const { issue: moved } = await moveToProject(moveId, body)
+    const target = projects.find((p) => p.id === moved.projectId)
+    setMoveOpen(false)
+    setDetailsOpen(false)
+    setNotice({
+      text: `${before.key} is now ${moved.key}${target ? ` in ${target.name}` : ''}.`,
+      to: target ? `/p/${target.key}/board` : '',
+    })
+    setFocusBoard((tick) => tick + 1)
   }
 
   function toggleGroupBy() {
@@ -58,12 +101,12 @@ export default function BoardPage() {
     setDetailsOpen(true)
   }
 
-  useKeyboardShortcut('c', () => openCreate(null), { enabled: !createOpen })
+  useKeyboardShortcut('c', () => openCreate(null), { enabled: !createOpen && !readOnly })
 
   return (
     <div className="board-page">
       <PageHeader
-        title="Board"
+        title={`${project.name} board`}
         actions={
           <>
             <PageButton
@@ -73,7 +116,9 @@ export default function BoardPage() {
               aria-pressed={groupBy === 'assignee'}
               onClick={toggleGroupBy}
             />
-            <PageButton title="Create issue" icon={<PlusIcon size={14} weight="bold" />} onClick={() => openCreate(null)} />
+            {!readOnly && (
+              <PageButton title="Create issue" icon={<PlusIcon size={14} weight="bold" />} onClick={() => openCreate(null)} />
+            )}
           </>
         }
       />
@@ -82,7 +127,14 @@ export default function BoardPage() {
         <p className="board-page__error" role="alert">Could not load issue types: {hierarchyError}</p>
       )}
       {usersError && <p className="board-page__error" role="alert">Could not load people: {usersError}</p>}
-      <div className="board-page__board">
+      {notice && (
+        <p className="board-page__notice" role="status">
+          <span>{notice.text}</span>
+          {notice.to && <Link to={notice.to}>Open that board</Link>}
+          <PageButton title="Dismiss" variant="tertiary" onClick={() => setNotice(null)} />
+        </p>
+      )}
+      <div ref={boardRef} className="board-page__board" tabIndex={-1}>
         {loading ? (
           <p className="board-page__status">Loading…</p>
         ) : (
@@ -96,6 +148,7 @@ export default function BoardPage() {
               void moveIssueStatus(id, status)
             }}
             onOpenIssue={openDetails}
+            readOnly={readOnly}
           />
         )}
       </div>
@@ -105,6 +158,8 @@ export default function BoardPage() {
         onClose={() => setCreateOpen(false)}
         onCreated={onCreated}
         hierarchy={hierarchy}
+        projects={projects}
+        project={project}
         issues={issues}
         users={users}
         labels={labels}
@@ -124,6 +179,16 @@ export default function BoardPage() {
         onUpdate={onUpdate}
         onOpenIssue={openDetails}
         onAddChild={(parentId) => openCreate(parentId)}
+        onMoveToProject={openMoveToProject}
+        readOnly={readOnly}
+      />
+      <MoveToProjectModal
+        open={moveOpen}
+        issue={issues.find((issue) => issue.id === moveId) ?? null}
+        issues={issues}
+        projects={projects}
+        onClose={() => setMoveOpen(false)}
+        onMove={onMoveToProject}
       />
     </div>
   )

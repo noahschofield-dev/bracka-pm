@@ -5,6 +5,8 @@ import PageHeader from '../components/PageHeader/PageHeader'
 import BulkBar from '../features/list/BulkBar'
 import BulkEditModal from '../features/list/BulkEditModal'
 import { createIssue } from '../features/issues/api'
+import MoveToProjectModal from '../features/issues/MoveToProjectModal'
+import { useCurrentProject, useProjects } from '../features/projects/projectsContext'
 import { useIssueLookups } from '../features/issues/useIssueLookups'
 import { useIssues } from '../features/issues/useIssues'
 import ListToolbar from '../features/list/ListToolbar'
@@ -31,10 +33,10 @@ import { useSession } from '../lib/auth-client'
 import { todayDateOnly } from '../../shared/dates.ts'
 import {
   BULK_ISSUES_MAX,
-  issueKey,
   type BulkIssueUpdate,
   type IssueUpdate,
   type MoveIssueBody,
+  type MoveToProjectBody,
 } from '../../shared/issue.ts'
 import { computeRollups } from '../../shared/rollup.ts'
 import '../features/list/list.scss'
@@ -45,7 +47,14 @@ const errorText = (err: unknown, fallback: string) => (err instanceof Error ? er
 /** The actions that need the page's current state. The store's actions call these through a ref. */
 type PageHandlers = Pick<
   ListCellActions,
-  'updateIssue' | 'toggleSelectAll' | 'submitQuickAdd' | 'moveStep' | 'openMoveTo' | 'addChild' | 'showError'
+  | 'updateIssue'
+  | 'toggleSelectAll'
+  | 'submitQuickAdd'
+  | 'moveStep'
+  | 'openMoveTo'
+  | 'openMoveToProject'
+  | 'addChild'
+  | 'showError'
 >
 
 /** The actions cells call. The ones that only touch the store are done here; the rest go to the page. */
@@ -70,6 +79,7 @@ function makeActions(store: ListStore, handlers: { current: PageHandlers | null 
     submitQuickAdd: () => page().submitQuickAdd(),
     moveStep: (id, direction) => page().moveStep(id, direction),
     openMoveTo: (id) => page().openMoveTo(id),
+    openMoveToProject: (id) => page().openMoveToProject(id),
     addChild: (parentId) => page().addChild(parentId),
     showError: (message) => page().showError(message),
   }
@@ -88,6 +98,7 @@ const NO_ACTIONS: ListCellActions = {
   submitQuickAdd: async () => {},
   moveStep: NO_OP,
   openMoveTo: NO_OP,
+  openMoveToProject: NO_OP,
   addChild: NO_OP,
   showError: NO_OP,
 }
@@ -95,7 +106,13 @@ const NO_ACTIONS: ListCellActions = {
 type MoveHow = 'up' | 'down' | 'drop' | 'menu' | 'modal'
 
 export default function ListPage() {
-  const { issues, loading, error, reload, addIssue, updateIssue, moveIssue, bulkUpdate } = useIssues()
+  const project = useCurrentProject()
+  const { projects } = useProjects()
+  const { issues, loading, error, reload, addIssue, updateIssue, moveIssue, moveToProject, bulkUpdate } = useIssues(
+    project.id,
+  )
+  // An archived project can be read but not changed.
+  const readOnly = project.archivedAt !== null
   const { hierarchy, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
   const { data: session } = useSession()
   const currentUserId = session?.user?.id ?? null
@@ -111,7 +128,7 @@ export default function ListPage() {
   if (currentUserId !== null && currentUserId !== prefsUserId) {
     setPrefsUserId(currentUserId)
     setColumns(readColumnState(currentUserId))
-    setExpandedIds(readExpanded(currentUserId))
+    setExpandedIds(readExpanded(currentUserId, project.id))
   }
 
   // ---- Page state
@@ -126,6 +143,10 @@ export default function ListPage() {
   const [addingUnder, setAddingUnder] = useState<ReadonlySet<string>>(() => new Set())
   const [moveId, setMoveId] = useState<string | null>(null)
   const [moveOpen, setMoveOpen] = useState(false)
+  const [moveProjectId, setMoveProjectId] = useState<string | null>(null)
+  const [moveProjectOpen, setMoveProjectOpen] = useState(false)
+  const [focusTree, setFocusTree] = useState(0)
+  const treeBoxRef = useRef<HTMLDivElement>(null)
   const [bulkOpen, setBulkOpen] = useState(false)
   const [alert, setAlert] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
@@ -153,6 +174,8 @@ export default function ListPage() {
   const neighbours = useMemo(() => siblingNeighbours(rows), [rows])
   const visibleIds = useMemo(() => visibleMatchIds(rows, matchIds), [rows, matchIds])
   const sortActive = query.sort !== null
+  // Archived: no "add" rows, and nothing can be dragged.
+  const shownRows = useMemo(() => (readOnly ? rows.filter((row) => row.kind === 'issue') : rows), [readOnly, rows])
 
   // ---- The cell store: what cells read. Selection, editing, quick add and saving live only here.
   const [store] = useState(() =>
@@ -168,6 +191,7 @@ export default function ListPage() {
       savingCells: new Set(),
       quickAdd: null,
       sortActive: false,
+      readOnly: false,
       moving: false,
       neighbours: new Map(),
       actions: NO_ACTIONS,
@@ -181,8 +205,13 @@ export default function ListPage() {
   const selectAll = visibleIds.length > 0 && selectedVisible === visibleIds.length ? 'all' : selectedVisible > 0 ? 'some' : 'none'
 
   useEffect(() => {
-    store.set({ issuesById, hierarchy, users, labels, currentUser, sortActive, neighbours, selectAll })
-  }, [store, issuesById, hierarchy, users, labels, currentUser, sortActive, neighbours, selectAll])
+    store.set({ issuesById, hierarchy, users, labels, currentUser, sortActive, readOnly, neighbours, selectAll })
+  }, [store, issuesById, hierarchy, users, labels, currentUser, sortActive, readOnly, neighbours, selectAll])
+
+  // After a move the row is gone, so focus goes to the tree (once the dialog has closed).
+  useEffect(() => {
+    if (focusTree > 0) treeBoxRef.current?.focus()
+  }, [focusTree])
 
   // A change of search or filters drops selected issues that no longer match.
   useEffect(() => {
@@ -198,13 +227,13 @@ export default function ListPage() {
   useEffect(() => {
     if (!prefsUserId || loading || error) return
     // Expanded ids of issues that no longer exist are dropped.
-    writeExpanded(prefsUserId, new Set([...expandedIds].filter((id) => issuesById.has(id))))
-  }, [prefsUserId, expandedIds, issuesById, loading, error])
+    writeExpanded(prefsUserId, project.id, new Set([...expandedIds].filter((id) => issuesById.has(id))))
+  }, [prefsUserId, project.id, expandedIds, issuesById, loading, error])
 
   // ---- Actions
   const codeOf = (id: string) => {
     const found = issuesById.get(id)
-    return found ? issueKey(found.number) : 'the issue'
+    return found ? found.key : 'the issue'
   }
   const pin = (...ids: string[]) => setPinnedIds((current) => new Set([...current, ...ids]))
   const expand = (id: string) => {
@@ -261,11 +290,11 @@ export default function ListPage() {
     store.set({ quickAdd: { ...quickAdd, saving: true } })
     const parentId = quickAdd.rowId === 'add:root' ? undefined : quickAdd.rowId.slice('add:'.length)
     try {
-      const created = await createIssue({ title, ...(parentId ? { parentId } : {}) })
+      const created = await createIssue({ projectId: project.id, title, ...(parentId ? { parentId } : {}) })
       addIssue(created)
       pin(created.id)
       store.set({ quickAdd: { rowId: quickAdd.rowId, text: '', saving: false } })
-      setAnnouncement(`${issueKey(created.number)} created.`)
+      setAnnouncement(`${created.key} created.`)
     } catch (err) {
       setAlert(`Couldn't create the issue: ${errorText(err, 'Unknown error')}`)
       const current = store.get().quickAdd
@@ -320,6 +349,24 @@ export default function ListPage() {
     setMoveOpen(true)
   }
 
+  function openMoveToProject(id: string) {
+    setMoveProjectId(id)
+    setMoveProjectOpen(true)
+  }
+
+  async function onMoveToProject(body: MoveToProjectBody) {
+    const before = moveProjectId ? issuesById.get(moveProjectId) : undefined
+    if (!moveProjectId || !before) return
+    const { issue: moved, movedIds } = await moveToProject(moveProjectId, body)
+    const target = projects.find((p) => p.id === moved.projectId)
+    const gone = new Set(movedIds)
+    setExpandedIds((current) => new Set([...current].filter((id) => !gone.has(id))))
+    store.set({ selectedIds: new Set([...store.get().selectedIds].filter((id) => !gone.has(id))) })
+    setMoveProjectOpen(false)
+    setAnnouncement(`${before.key} is now ${moved.key}${target ? ` in ${target.name}` : ''}.`)
+    setFocusTree((tick) => tick + 1)
+  }
+
   function showError(message: string) {
     setAlert(message)
   }
@@ -332,6 +379,7 @@ export default function ListPage() {
       submitQuickAdd,
       moveStep,
       openMoveTo,
+      openMoveToProject,
       addChild,
       showError,
     }
@@ -368,7 +416,7 @@ export default function ListPage() {
 
   return (
     <div className="list-page">
-      <PageHeader title="List" />
+      <PageHeader title={`${project.name} list`} />
       <ListToolbar
         query={query}
         onChange={changeQuery}
@@ -403,7 +451,7 @@ export default function ListPage() {
           onClear={() => store.set({ selectedIds: new Set() })}
         />
       )}
-      <div className="list-page__tree">
+      <div ref={treeBoxRef} className="list-page__tree" tabIndex={-1}>
         {loading ? (
           <p className="list-page__status" role="status">Loading…</p>
         ) : filtered && matchIds.size === 0 ? (
@@ -418,14 +466,16 @@ export default function ListPage() {
         ) : (
           <>
             {issues.length === 0 && !filtered && (
-              <p className="list-page__empty">No issues yet. Use &quot;Add issue&quot; below to create one.</p>
+              <p className="list-page__empty">
+                {readOnly ? 'No issues in this project.' : 'No issues yet. Use "Add issue" below to create one.'}
+              </p>
             )}
             <ListTree
               ref={treeRef}
-              rows={rows}
+              rows={shownRows}
               columns={columns}
               store={store}
-              sortActive={sortActive}
+              sortActive={sortActive || readOnly}
               onExpandedChange={onExpandedChange}
               onDrop={onDrop}
               onDragCheck={onDragCheck}
@@ -446,6 +496,14 @@ export default function ListPage() {
           if (!moveId) return
           if (await runMove(moveId, { parentId }, 'modal')) setMoveOpen(false)
         }}
+      />
+      <MoveToProjectModal
+        open={moveProjectOpen}
+        issue={moveProjectId ? (issuesById.get(moveProjectId) ?? null) : null}
+        issues={issues}
+        projects={projects}
+        onClose={() => setMoveProjectOpen(false)}
+        onMove={onMoveToProject}
       />
       <BulkEditModal
         open={bulkOpen}

@@ -1,5 +1,5 @@
 // Pure helpers shared by the create dialog and the details panel.
-import { ESTIMATE_MAX, issueKey, type Issue } from '../../../shared/issue.ts'
+import { ESTIMATE_MAX, type Issue } from '../../../shared/issue.ts'
 import { findType, typesOnLevelAbove, type Hierarchy, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
 import { compareRanks } from '../../../shared/rank.ts'
 
@@ -10,6 +10,7 @@ export const ISSUE_FIELD_LABELS: Record<string, string> = {
   descriptionFormat: 'Description',
   typeId: 'Type',
   parentId: 'Parent',
+  projectId: 'Project',
   assigneeId: 'Assignee',
   reporterId: 'Reporter',
   priority: 'Priority',
@@ -25,6 +26,7 @@ export const DATE_ORDER_ERROR = "Due date can't be before the start date."
 
 export interface ParentOption {
   id: string
+  key: string
   number: number
   title: string
   typeName: string
@@ -42,7 +44,7 @@ export function parentOptions(issues: Issue[], hierarchy: Hierarchy, typeId: str
     .flatMap((i) => {
       const type = findType(hierarchy, i.typeId)?.type
       if (!type) return []
-      return [{ id: i.id, number: i.number, title: i.title, typeName: type.name, typeIcon: type.icon, typeColor: type.color }]
+      return [{ id: i.id, key: i.key, number: i.number, title: i.title, typeName: type.name, typeIcon: type.icon, typeColor: type.color }]
     })
 }
 
@@ -54,7 +56,7 @@ export function filterParentOptions(options: ParentOption[], text: string, limit
       ? options
       : options.filter(
           (o) =>
-            issueKey(o.number).toLowerCase().includes(query) ||
+            o.key.toLowerCase().includes(query) ||
             String(o.number).includes(query) ||
             o.title.toLowerCase().includes(query),
         )

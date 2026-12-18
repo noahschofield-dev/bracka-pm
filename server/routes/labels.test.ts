@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../db/index.ts'
 import { label } from '../db/schema.ts'
-import { api, body, closeDatabase, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, resetDatabase, signUp } from '../test/helpers.ts'
 import { createIssue, send } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
@@ -33,8 +33,11 @@ describe('GET /api/labels', () => {
 
   it('E16: two concurrent creates with the same new label both succeed with one label row', async () => {
     const { cookie } = await signUp()
+    const projectId = await defaultProjectId()
     const results = await Promise.all(
-      [1, 2, 3].map((n) => api('/api/issues', { ...send('POST', { title: `T${n}`, labels: ['Urgent'] }), cookie })),
+      [1, 2, 3].map((n) =>
+        api('/api/issues', { ...send('POST', { projectId, title: `T${n}`, labels: ['Urgent'] }), cookie }),
+      ),
     )
     expect(results.map((r) => r.status)).toEqual([201, 201, 201])
     expect(await db.select().from(label)).toHaveLength(1)

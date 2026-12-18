@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArrowsLeftRightIcon } from '@phosphor-icons/react'
+import PageButton from '../../components/Buttons/PageButton'
 import SidePanel from '../../components/SidePanel/SidePanel'
 import { typesOnLevelAbove, type Hierarchy } from '../../../shared/hierarchy.ts'
 import {
@@ -8,7 +10,6 @@ import {
   ISSUE_STATUS_LABELS,
   ISSUE_STATUSES,
   ISSUE_TITLE_MAX,
-  issueKey,
   type Issue,
   type IssueRollup,
   type IssueUpdate,
@@ -39,6 +40,10 @@ interface IssueDetailsPanelProps {
   onUpdate: (id: string, changes: IssueUpdate) => Promise<Issue>
   onOpenIssue: (id: string) => void
   onAddChild: (parentId: string) => void
+  /** Opens the "Move to another project" dialog. */
+  onMoveToProject?: (id: string) => void
+  /** Disables every control (the issue's project is archived). */
+  readOnly?: boolean
 }
 
 const formatDate = (iso: string) =>
@@ -65,6 +70,8 @@ export default function IssueDetailsPanel({
   onUpdate,
   onOpenIssue,
   onAddChild,
+  onMoveToProject,
+  readOnly = false,
 }: IssueDetailsPanelProps) {
   const [saving, setSaving] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -132,7 +139,7 @@ export default function IssueDetailsPanel({
   )
 
   return (
-    <SidePanel open={open} onClose={onClose} title={issue ? issueKey(issue.number) : 'Issue'}>
+    <SidePanel open={open} onClose={onClose} title={issue ? issue.key : 'Issue'}>
       {issue && (
         <div className="issue-details" key={issue.id}>
           <IssueBreadcrumb ancestors={ancestors} hierarchy={hierarchy} onOpenIssue={onOpenIssue} />
@@ -144,6 +151,7 @@ export default function IssueDetailsPanel({
             value={issue.title}
             maxLength={ISSUE_TITLE_MAX}
             validate={(v) => (v === '' ? 'Summary is required' : null)}
+            disabled={readOnly}
             onSave={async (v) => {
               await save('title', { title: v }, false)
             }}
@@ -159,7 +167,7 @@ export default function IssueDetailsPanel({
                   hierarchy={hierarchy}
                   value={issue.typeId}
                   onChange={(typeId) => saveQuietly('typeId', { typeId })}
-                  disabled={saving.typeId}
+                  disabled={readOnly || saving.typeId}
                 />,
                 'issue-details-type',
               )}
@@ -171,7 +179,7 @@ export default function IssueDetailsPanel({
                 options={statusOptions}
                 value={issue.status}
                 onChange={(status) => saveQuietly('status', { status })}
-                disabled={saving.status}
+                disabled={readOnly || saving.status}
               />,
               'issue-details-status',
             )}
@@ -186,7 +194,7 @@ export default function IssueDetailsPanel({
                   options={parentChoices}
                   value={issue.parentId}
                   onChange={(parentId) => saveQuietly('parentId', { parentId })}
-                  disabled={saving.parentId || !hierarchy}
+                  disabled={readOnly || saving.parentId || !hierarchy}
                 />
               ),
               'issue-details-parent',
@@ -202,9 +210,9 @@ export default function IssueDetailsPanel({
                   onChange={(assigneeId) => saveQuietly('assigneeId', { assigneeId })}
                   allowClear
                   placeholder="Unassigned"
-                  disabled={saving.assigneeId || !peopleReady}
+                  disabled={readOnly || saving.assigneeId || !peopleReady}
                 />
-                {currentUser && peopleReady && issue.assigneeId !== currentUser.id && (
+                {!readOnly && currentUser && peopleReady && issue.assigneeId !== currentUser.id && (
                   <button
                     type="button"
                     className="issue-link-button"
@@ -226,7 +234,7 @@ export default function IssueDetailsPanel({
                 onChange={(reporterId) => reporterId && saveQuietly('reporterId', { reporterId })}
                 allowClear={false}
                 placeholder="No reporter"
-                disabled={saving.reporterId || !peopleReady}
+                disabled={readOnly || saving.reporterId || !peopleReady}
               />,
               'issue-details-reporter',
             )}
@@ -238,7 +246,7 @@ export default function IssueDetailsPanel({
                 options={priorityOptions}
                 value={issue.priority ?? DEFAULT_PRIORITY}
                 onChange={(priority) => saveQuietly('priority', { priority })}
-                disabled={saving.priority}
+                disabled={readOnly || saving.priority}
               />,
               'issue-details-priority',
             )}
@@ -249,7 +257,7 @@ export default function IssueDetailsPanel({
                 id="issue-details-start-date"
                 value={issue.startDate}
                 onChange={(v) => saveDate('startDate', v)}
-                disabled={saving.startDate}
+                disabled={readOnly || saving.startDate}
               />,
               'issue-details-start-date',
             )}
@@ -261,7 +269,7 @@ export default function IssueDetailsPanel({
                 value={issue.dueDate}
                 min={issue.startDate}
                 onChange={(v) => saveDate('dueDate', v)}
-                disabled={saving.dueDate}
+                disabled={readOnly || saving.dueDate}
               />,
               'issue-details-due-date',
             )}
@@ -276,7 +284,7 @@ export default function IssueDetailsPanel({
                   const same = next.length === issue.labels.length && next.every((v, i) => v === issue.labels[i])
                   if (!same) saveQuietly('labels', { labels: next })
                 }}
-                disabled={saving.labels}
+                disabled={readOnly || saving.labels}
               />,
               'issue-details-labels',
             )}
@@ -297,7 +305,7 @@ export default function IssueDetailsPanel({
                   if ('error' in parsed) throw new Error(parsed.error)
                   await save('estimate', { estimate: parsed.value }, false)
                 }}
-                disabled={saving.estimate}
+                disabled={readOnly || saving.estimate}
               />,
               'issue-details-estimate',
             )}
@@ -308,6 +316,7 @@ export default function IssueDetailsPanel({
           </dl>
 
           <DescriptionSection
+            readOnly={readOnly}
             description={issue.description}
             descriptionFormat={issue.descriptionFormat}
             onSave={async (changes) => {
@@ -322,7 +331,19 @@ export default function IssueDetailsPanel({
             rollup={rollups.get(issue.id) ?? null}
             onOpenIssue={onOpenIssue}
             onAddChild={onAddChild}
+            readOnly={readOnly}
           />
+
+          {onMoveToProject && !readOnly && (
+            <div className="issue-details__actions">
+              <PageButton
+                title="Move to another project…"
+                variant="secondary"
+                icon={<ArrowsLeftRightIcon size={14} />}
+                onClick={() => onMoveToProject(issue.id)}
+              />
+            </div>
+          )}
         </div>
       )}
     </SidePanel>

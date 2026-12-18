@@ -30,6 +30,8 @@ interface KanbanBoardProps {
   onMoveIssue: (issueId: string, status: IssueStatus) => void
   /** Called when a card is clicked. */
   onOpenIssue: (issueId: string) => void
+  /** Cards can't be dragged (the project is archived). */
+  readOnly?: boolean
 }
 
 /** Lanes sorted by name (case-insensitive), with Unassigned last. */
@@ -48,7 +50,15 @@ const SWIMLANES: SwimlaneSettingsModel = {
   sortComparer: sortLanes,
 }
 
-export default function KanbanBoard({ issues, hierarchy, users, groupBy, onMoveIssue, onOpenIssue }: KanbanBoardProps) {
+export default function KanbanBoard({
+  issues,
+  hierarchy,
+  users,
+  groupBy,
+  onMoveIssue,
+  onOpenIssue,
+  readOnly = false,
+}: KanbanBoardProps) {
   const cards = useMemo<CardRecord[]>(
     () => buildCardRecords(issues, hierarchy, users, todayDateOnly()),
     [issues, hierarchy, users],
@@ -102,6 +112,7 @@ export default function KanbanBoard({ issues, hierarchy, users, groupBy, onMoveI
         keyField="status"
         dataSource={cards}
         height="100%"
+        allowDragAndDrop={!readOnly}
         {...(groupBy === 'assignee' ? { swimlaneSettings: SWIMLANES } : {})}
         cardSettings={{ headerField: 'id', contentField: 'title', template: IssueCard }}
         actionComplete={onActionComplete}

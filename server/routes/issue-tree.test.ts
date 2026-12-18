@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Hierarchy } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
-import { api, body, closeDatabase, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
@@ -189,8 +189,11 @@ describe('E37: collation', () => {
 describe('E38: concurrent creates', () => {
   it('E38: 10 concurrent POSTs -> all 201, unique ranks, rank order equals number order', async () => {
     const { cookie } = await signUp()
+    const projectId = await defaultProjectId()
     const results = await Promise.all(
-      Array.from({ length: 10 }, (_, i) => api('/api/issues', { ...send('POST', { title: `Issue ${i}` }), cookie })),
+      Array.from({ length: 10 }, (_, i) =>
+        api('/api/issues', { ...send('POST', { projectId, title: `Issue ${i}` }), cookie }),
+      ),
     )
     expect(results.map((r) => r.status)).toEqual(Array(10).fill(201))
     const all = await listIssues(cookie)
@@ -322,7 +325,7 @@ describe('recursive CTEs terminate on corrupt data (CYCLE clause)', () => {
     const b = await createIssue(cookie, { title: 'B' })
     await db.update(issueTable).set({ parentId: b.id }).where(eq(issueTable.id, a.id))
     await db.update(issueTable).set({ parentId: a.id }).where(eq(issueTable.id, b.id))
-    const list = await api('/api/issues', { cookie })
+    const list = await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie })
     expect(list.status).toBe(200)
     const anc = await api(`/api/issues/${a.id}/ancestors`, { cookie })
     expect(anc.status).toBe(200)

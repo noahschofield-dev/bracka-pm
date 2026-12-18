@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { ISSUE_PRIORITIES, ISSUE_PRIORITY_LABELS, ISSUE_STATUSES, ISSUE_STATUS_LABELS, issueKey } from './issue.ts'
 
 describe('issueKey', () => {
-  it('formats the issue number with the BRK prefix', () => {
-    expect(issueKey(1)).toBe('BRK-1')
-    expect(issueKey(1042)).toBe('BRK-1042')
+  it('joins the project key and the issue number', () => {
+    expect(issueKey('BRK', 1)).toBe('BRK-1')
+    expect(issueKey('OPS', 1042)).toBe('OPS-1042')
   })
 })
 

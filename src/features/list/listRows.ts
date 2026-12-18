@@ -5,7 +5,6 @@ import type { Hierarchy, IssueType, IssueTypeIconName } from '../../../shared/hi
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
-  issueKey,
   type Issue,
   type IssuePriority,
   type IssueRollup,
@@ -22,7 +21,7 @@ export interface ListIssueRow {
   /** The TreeGrid parentIdMapping. */
   treeParentId: string | null
   number: number
-  /** 'BRK-12'. Not called `key`: React reserves that prop name. */
+  /** The issue's key, e.g. 'BRK-12'. Not called `key`: React reserves that prop name. */
   code: string
   title: string
   typeId: string
@@ -92,7 +91,7 @@ export function matchesQuery(issue: Issue, query: ListQuery, ctx: MatchContext):
   const text = query.q.trim().toLowerCase()
   if (text !== '') {
     const found =
-      issueKey(issue.number).toLowerCase().includes(text) ||
+      issue.key.toLowerCase().includes(text) ||
       String(issue.number).includes(text) ||
       issue.title.toLowerCase().includes(text)
     if (!found) return false
@@ -227,7 +226,7 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
       id: issue.id,
       treeParentId: issue.parentId !== null && shown.has(issue.parentId) ? issue.parentId : null,
       number: issue.number,
-      code: issueKey(issue.number),
+      code: issue.key,
       title: issue.title,
       typeId: issue.typeId,
       typeName: found?.type.name ?? null,

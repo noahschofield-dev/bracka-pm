@@ -1,9 +1,9 @@
-import { sql, type SQL } from 'drizzle-orm'
+import { eq, sql, type SQL } from 'drizzle-orm'
 import type { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres'
 import type { PgDatabase } from 'drizzle-orm/pg-core'
 import { CONFLICT_LIST_LIMIT, type HierarchyConflicts, type IssueRef } from '../../shared/hierarchy.ts'
-import type { IssueRollup } from '../../shared/issue.ts'
-import { issue } from '../db/schema.ts'
+import { issueKey, type IssueRollup } from '../../shared/issue.ts'
+import { issue, project } from '../db/schema.ts'
 import type * as schema from '../db/schema.ts'
 
 /** Either the database or a transaction. */
@@ -17,19 +17,22 @@ export type IssueRow = typeof issue.$inferSelect
  */
 export const rankOrder = sql`${issue.rank} collate "C"`
 
+/** Which issues a query covers: these ids, or every issue in one project. */
+export type IssueScope = string[] | { projectId: string }
+
 /**
  * Done, total and estimate-sum descendant figures (every depth) per issue. Issues without descendants are
- * missing from the map. `ids` limits the result to those issues.
+ * missing from the map. `scope` limits the result to those issues (a child is always in its parent's project).
  */
-export async function getRollups(executor: Executor, ids?: string[]): Promise<Map<string, IssueRollup>> {
+export async function getRollups(executor: Executor, scope: IssueScope): Promise<Map<string, IssueRollup>> {
   const rollups = new Map<string, IssueRollup>()
-  if (ids && ids.length === 0) return rollups
-  const filter = ids
+  if (Array.isArray(scope) && scope.length === 0) return rollups
+  const filter = Array.isArray(scope)
     ? sql`and i.parent_id in (${sql.join(
-        ids.map((id) => sql`${id}::uuid`),
+        scope.map((id) => sql`${id}::uuid`),
         sql`, `,
       )})`
-    : sql``
+    : sql`and i.project_id = ${scope.projectId}::uuid`
   const result = await executor.execute<{ root: string; total: number; done: number; estimate: number | null }>(sql`
     with recursive tree(root, id, status, estimate) as (
       select i.parent_id, i.id, i.status, i.estimate from issue i where i.parent_id is not null ${filter}
@@ -66,14 +69,16 @@ export async function getAncestors(executor: Executor, id: string): Promise<Issu
   return result.rows.flatMap((r) => byId.get(r.id) ?? [])
 }
 
-/** Up to `limit` issue refs matching `where` (a condition on the issue table), ordered by number. */
+/** Up to `limit` issue refs matching `where` (a condition on the issue table), ordered by project key, then number. */
 export async function issueRefs(executor: Executor, where: SQL, limit = CONFLICT_LIST_LIMIT): Promise<IssueRef[]> {
-  return executor
-    .select({ id: issue.id, number: issue.number, title: issue.title })
+  const rows = await executor
+    .select({ id: issue.id, projectKey: project.key, number: issue.number, title: issue.title })
     .from(issue)
+    .innerJoin(project, eq(project.id, issue.projectId))
     .where(where)
-    .orderBy(issue.number)
+    .orderBy(project.key, issue.number)
     .limit(limit)
+  return rows.map((row) => ({ id: row.id, key: issueKey(row.projectKey, row.number), number: row.number, title: row.title }))
 }
 
 /** Refs plus the true total, for refusal messages. */

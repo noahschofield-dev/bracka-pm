@@ -11,13 +11,14 @@ import {
   LABELS_PER_ISSUE_MAX,
   LABEL_NAME_MAX,
   issueKey,
+  parseIssueKey,
   type Issue,
   type IssueRollup,
 } from '../../shared/issue.ts'
 import { DESCRIPTION_FORMATS, DESCRIPTION_INPUT_MAX } from '../../shared/richText.ts'
 import { db } from '../db/index.ts'
-import { issue } from '../db/schema.ts'
-import { getAncestors, getRollups, rankOrder } from '../hierarchy/queries.ts'
+import { issue, project } from '../db/schema.ts'
+import { getAncestors, getRollups, rankOrder, type IssueScope } from '../hierarchy/queries.ts'
 import {
   checkIssueUpdate,
   HierarchyRuleError,
@@ -43,6 +44,8 @@ import {
   setIssueLabels,
 } from '../issues/fields.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
+import { findIssueByKey, getProjectKeys } from '../projects/queries.ts'
+import { allocateNumbers, assertIssuesWritable, assertProjectActive, moveSubtreeToProject } from '../projects/rules.ts'
 
 const userIdSchema = z.string('Invalid user id').trim().min(1, 'Invalid user id').max(255, 'Invalid user id')
 const dateSchema = z.iso.date('Use a valid date like 2026-12-31')
@@ -72,8 +75,14 @@ const descriptionFormatSchema = z.enum(DESCRIPTION_FORMATS, 'Unknown description
 const prioritySchema = z.enum(ISSUE_PRIORITIES, 'Unknown priority')
 const reporterSchema = z.string('Reporter is required').pipe(userIdSchema)
 
+const CHOOSE_PROJECT = 'Choose a project'
+const projectIdSchema = z.string(CHOOSE_PROJECT).min(1, CHOOSE_PROJECT).pipe(z.uuid('Invalid project id'))
+
+const listQuery = z.object({ projectId: projectIdSchema })
+
 const createBody = z
   .object({
+    projectId: projectIdSchema,
     title: titleSchema,
     description: descriptionSchema.optional(),
     descriptionFormat: descriptionFormatSchema.optional(),
@@ -125,6 +134,11 @@ const moveBody = z
     'Nothing to move',
   )
 
+const moveToProjectBody = z.object({
+  projectId: projectIdSchema,
+  detach: z.boolean('detach must be true or false').optional(),
+})
+
 const bulkBody = z
   .object({
     ids: z
@@ -149,10 +163,12 @@ const bulkBody = z
 
 type IssueRow = typeof issue.$inferSelect
 
-function toIssue(row: IssueRow, rollup: IssueRollup | null, labels: string[]): Issue {
+function toIssue(row: IssueRow, projectKey: string, rollup: IssueRollup | null, labels: string[]): Issue {
   return {
     id: row.id,
+    projectId: row.projectId,
     number: row.number,
+    key: issueKey(projectKey, row.number),
     title: row.title,
     description: row.description,
     descriptionFormat: row.descriptionFormat,
@@ -175,24 +191,49 @@ function toIssue(row: IssueRow, rollup: IssueRollup | null, labels: string[]): I
 
 /** One issue with its roll-up and labels, for single-issue responses. */
 async function withExtras(row: IssueRow): Promise<Issue> {
-  const [rollups, labels] = await Promise.all([getRollups(db, [row.id]), getLabelsByIssue(db, [row.id])])
-  return toIssue(row, rollups.get(row.id) ?? null, labels.get(row.id) ?? [])
+  const [rollups, labels, keys] = await Promise.all([
+    getRollups(db, [row.id]),
+    getLabelsByIssue(db, [row.id]),
+    getProjectKeys(db, [row.projectId]),
+  ])
+  return toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [])
 }
 
-/** Several issues with their roll-ups and labels (one query each). `all` means every issue. */
-async function listWithExtras(rows: IssueRow[], all = false): Promise<Issue[]> {
-  const ids = all ? undefined : rows.map((row) => row.id)
-  const [rollups, labels] = await Promise.all([getRollups(db, ids), getLabelsByIssue(db, ids)])
-  return rows.map((row) => toIssue(row, rollups.get(row.id) ?? null, labels.get(row.id) ?? []))
+/** Several issues with their roll-ups, labels and project keys (one query each). `scope` defaults to the rows' ids. */
+async function listWithExtras(rows: IssueRow[], scope?: IssueScope): Promise<Issue[]> {
+  const where = scope ?? rows.map((row) => row.id)
+  const [rollups, labels, keys] = await Promise.all([
+    getRollups(db, where),
+    getLabelsByIssue(db, where),
+    getProjectKeys(db, rows.map((row) => row.projectId)),
+  ])
+  return rows.map((row) =>
+    toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? []),
+  )
 }
 
 export const issuesRoutes = new Hono<AuthEnv>()
   .use(requireAuth)
 
-  // List all issues in rank order (oldest first for issues that have never been moved).
+  // List one project's issues in rank order (oldest first for issues that have never been moved).
+  // An archived project's issues are still listed.
   .get('/', async (c) => {
-    const rows = await db.select().from(issue).orderBy(rankOrder, asc(issue.number))
-    return c.json({ issues: await listWithExtras(rows, true) })
+    const parsed = listQuery.safeParse({ projectId: c.req.query('projectId') })
+    if (!parsed.success) return validationErrorResponse(c, parsed.error)
+    const { projectId } = parsed.data
+    const [found] = await db.select({ id: project.id }).from(project).where(eq(project.id, projectId))
+    if (!found) return c.json({ error: 'Project not found', field: 'projectId' }, 404)
+
+    const rows = await db.select().from(issue).where(eq(issue.projectId, projectId)).orderBy(rankOrder, asc(issue.number))
+    return c.json({ issues: await listWithExtras(rows, { projectId }) })
+  })
+
+  // Find an issue by its display key (any letter case, current or former key).
+  .get('/by-key/:key', async (c) => {
+    if (!parseIssueKey(c.req.param('key'))) return c.json({ error: 'Not found' }, 404)
+    const row = await findIssueByKey(db, c.req.param('key'))
+    if (!row) return c.json({ error: 'Not found' }, 404)
+    return c.json({ issue: await withExtras(row) })
   })
 
   // Create an issue. Without typeId it gets the default type (or the first type below the parent).
@@ -200,18 +241,22 @@ export const issuesRoutes = new Hono<AuthEnv>()
     const parsed = createBody.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return validationErrorResponse(c, parsed.error)
 
-    const { title, status, typeId, parentId, assigneeId, reporterId, priority, startDate, dueDate, labels, estimate } =
+    const { projectId, title, status, typeId, parentId, assigneeId, reporterId, priority, startDate, dueDate, labels, estimate } =
       parsed.data
     try {
       const normalized = normalizeDescription(parsed.data.description, parsed.data.descriptionFormat)
       const created = await withHierarchyLock(async (tx) => {
-        const resolved = await resolveCreateType(tx, { typeId, parentId })
+        await assertProjectActive(tx, projectId, 'projectId')
+        const resolved = await resolveCreateType(tx, { projectId, typeId, parentId })
         if (typeof assigneeId === 'string') await assertUserExists(tx, assigneeId, 'assigneeId')
         if (reporterId !== undefined) await assertUserExists(tx, reporterId, 'reporterId')
         const rank = await rankForNewIssue(tx)
+        const number = await allocateNumbers(tx, projectId, 1)
         const [row] = await tx
           .insert(issue)
           .values({
+            projectId,
+            number,
             title,
             description: normalized?.description ?? null,
             descriptionFormat: normalized?.descriptionFormat ?? 'text',
@@ -262,6 +307,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
         if (locked.length < ids.length) {
           throw new IssueFieldError('Some of the selected issues no longer exist. Reload the list and try again.', 'ids')
         }
+        await assertIssuesWritable(tx, ids)
         if (typeof assigneeId === 'string') await assertUserExists(tx, assigneeId, 'assigneeId')
 
         // Runs for a labels-only change too, so updatedAt always moves.
@@ -279,7 +325,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
           await addLabelsToIssues(tx, ids, addLabels)
           const over = await issuesOverLabelLimit(tx, ids)
           if (over.length > 0) {
-            const keys = over.slice(0, 5).map((row) => issueKey(row.number))
+            const keys = over.slice(0, 5).map((row) => row.key)
             const more = over.length - keys.length
             throw new IssueFieldError(
               `${keys.join(', ')}${more > 0 ? `, and ${more} more` : ''} would have more than ${LABELS_PER_ISSUE_MAX} labels.`,
@@ -308,6 +354,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
     try {
       const normalized = normalizeDescription(description, descriptionFormat)
       const run = async (tx: Tx) => {
+        await assertIssuesWritable(tx, [id])
         if (columns.typeId !== undefined || columns.parentId !== undefined) {
           await checkIssueUpdate(tx, id, { typeId: columns.typeId, parentId: columns.parentId })
         }
@@ -349,6 +396,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
 
     try {
       const row = await withHierarchyLock(async (tx) => {
+        await assertIssuesWritable(tx, [id])
         const plan = await planMove(tx, id, parsed.data)
         const [updated] = await tx
           .update(issue)
@@ -358,6 +406,23 @@ export const issuesRoutes = new Hono<AuthEnv>()
         return updated
       })
       return c.json({ issue: await withExtras(row) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Move an issue and all its descendants to another project, in one transaction.
+  .post('/:id/move-to-project', async (c) => {
+    const id = c.req.param('id')
+    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
+
+    const parsed = moveToProjectBody.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return validationErrorResponse(c, parsed.error)
+
+    try {
+      const movedIds = await withHierarchyLock((tx) => moveSubtreeToProject(tx, id, parsed.data))
+      const [row] = await db.select().from(issue).where(eq(issue.id, id))
+      return c.json({ issue: await withExtras(row), movedIds })
     } catch (err) {
       return ruleErrorResponse(c, err)
     }

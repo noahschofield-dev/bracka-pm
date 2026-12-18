@@ -6,6 +6,7 @@ import {
   integer,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -16,6 +17,7 @@ import { ISSUE_PRIORITIES, ISSUE_STATUSES } from '../../shared/issue.ts'
 import { DESCRIPTION_FORMATS } from '../../shared/richText.ts'
 import { user } from './auth-schema.ts'
 import { issueType } from './hierarchy-schema.ts'
+import { project } from './project-schema.ts'
 
 export const issueStatus = pgEnum('issue_status', ISSUE_STATUSES)
 export const issuePriority = pgEnum('issue_priority', ISSUE_PRIORITIES)
@@ -25,8 +27,12 @@ export const issue = pgTable(
   'issue',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    // Sequence number shown to people as BRK-<number>.
-    number: integer('number').generatedAlwaysAsIdentity().notNull().unique(),
+    // The project this issue belongs to. A child is always in its parent's project.
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'restrict' }),
+    // Number inside the project, shown as <PROJECT KEY>-<number>. Handed out from project.next_number.
+    number: integer('number').notNull(),
     title: text('title').notNull(),
     description: text('description'),
     // How `description` is stored: plain text, or HTML sanitized on the server.
@@ -56,6 +62,7 @@ export const issue = pgTable(
       .notNull(),
   },
   (table) => [
+    uniqueIndex('issue_project_number_unique_idx').on(table.projectId, table.number),
     index('issue_status_idx').on(table.status),
     index('issue_parent_id_idx').on(table.parentId),
     index('issue_type_id_idx').on(table.typeId),
@@ -64,4 +71,21 @@ export const issue = pgTable(
     check('issue_dates_order_chk', sql`${table.startDate} IS NULL OR ${table.dueDate} IS NULL OR ${table.dueDate} >= ${table.startDate}`),
     check('issue_estimate_range_chk', sql`${table.estimate} IS NULL OR (${table.estimate} >= 0 AND ${table.estimate} <= 9999)`),
   ],
+)
+
+// Former keys of moved issues: the project they were in and their number there. Stores the
+// project id, not the key text, so the old key survives later key changes of that project.
+export const issueKeyAlias = pgTable(
+  'issue_key_alias',
+  {
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    issueId: uuid('issue_id')
+      .notNull()
+      .references(() => issue.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.number] }), index('issue_key_alias_issue_id_idx').on(table.issueId)],
 )

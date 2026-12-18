@@ -2,7 +2,9 @@
 import { DEFAULT_COLUMN_STATE, normalizeColumnState, type ListColumnState } from './listColumns'
 
 const columnsKey = (userId: string) => `bracka.list.columns.${userId}`
-const expandedKey = (userId: string) => `bracka.list.expanded.${userId}`
+// Expansion is kept per project. The key from before projects existed is only read, as a starting point.
+const legacyExpandedKey = (userId: string) => `bracka.list.expanded.${userId}`
+const expandedKey = (userId: string, projectId: string) => `bracka.list.expanded.${userId}.${projectId}`
 
 /** More ids than this is treated as corrupt data. */
 const EXPANDED_MAX = 10_000
@@ -24,10 +26,14 @@ export function writeColumnState(userId: string, state: ListColumnState): void {
   }
 }
 
-/** The ids of the expanded parents. Anything unexpected reads as "nothing expanded". */
-export function readExpanded(userId: string): Set<string> {
+/**
+ * The ids of the expanded parents in one project. When nothing is saved for the project yet, the old
+ * per-user key (from before projects) is the starting point. Anything unexpected reads as "nothing expanded".
+ */
+export function readExpanded(userId: string, projectId: string): Set<string> {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(expandedKey(userId)) ?? 'null')
+    const raw = localStorage.getItem(expandedKey(userId, projectId)) ?? localStorage.getItem(legacyExpandedKey(userId))
+    const parsed: unknown = JSON.parse(raw ?? 'null')
     if (!Array.isArray(parsed) || parsed.length > EXPANDED_MAX || !parsed.every((id) => typeof id === 'string')) {
       return new Set()
     }
@@ -37,9 +43,9 @@ export function readExpanded(userId: string): Set<string> {
   }
 }
 
-export function writeExpanded(userId: string, ids: ReadonlySet<string>): void {
+export function writeExpanded(userId: string, projectId: string, ids: ReadonlySet<string>): void {
   try {
-    localStorage.setItem(expandedKey(userId), JSON.stringify([...ids]))
+    localStorage.setItem(expandedKey(userId, projectId), JSON.stringify([...ids]))
   } catch {
     // Storage can be unavailable (private mode); expansion just isn't remembered.
   }

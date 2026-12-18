@@ -62,8 +62,8 @@ describe('label helpers', () => {
     await addLabelsToIssues(db, [a.id, b.id, c.id], ['extra'])
     const over = await issuesOverLabelLimit(db, [c.id, b.id, a.id])
     expect(over).toEqual([
-      { id: a.id, number: a.number },
-      { id: c.id, number: c.number },
+      { id: a.id, key: a.key },
+      { id: c.id, key: c.key },
     ])
     expect(await issuesOverLabelLimit(db, [])).toEqual([])
   })

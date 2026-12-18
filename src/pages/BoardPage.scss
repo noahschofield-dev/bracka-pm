@@ -15,6 +15,24 @@
     color: $color-text-muted;
   }
 
+  &__board:focus {
+    outline: none;
+  }
+
+  &__notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $space-2 $space-3;
+    margin: 0 0 $space-3;
+    padding: $space-2 $space-3;
+    border-radius: $radius-md;
+    background: $color-info-tint;
+    color: $color-info;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
   &__error {
     margin: 0 0 $space-3;
     padding: $space-2 $space-3;

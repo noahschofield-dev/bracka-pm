@@ -3,6 +3,7 @@ import { auth } from './auth.ts'
 import { hierarchyRoutes } from './routes/hierarchy.ts'
 import { issuesRoutes } from './routes/issues.ts'
 import { labelsRoutes } from './routes/labels.ts'
+import { projectsRoutes } from './routes/projects.ts'
 import { usersRoutes } from './routes/users.ts'
 
 /**
@@ -16,6 +17,7 @@ app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
 
 app.route('/api/hierarchy', hierarchyRoutes)
 app.route('/api/issues', issuesRoutes)
+app.route('/api/projects', projectsRoutes)
 app.route('/api/users', usersRoutes)
 app.route('/api/labels', labelsRoutes)
 

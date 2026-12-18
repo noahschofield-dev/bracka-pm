@@ -1,6 +1,20 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { BulkIssueUpdate, Issue, IssueStatus, IssueUpdate, MoveIssueBody } from '../../../shared/issue.ts'
-import { bulkUpdateIssues, listIssues, moveIssue as saveMove, updateIssue as saveIssue } from './api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type {
+  BulkIssueUpdate,
+  Issue,
+  IssueStatus,
+  IssueUpdate,
+  MoveIssueBody,
+  MoveToProjectBody,
+  MoveToProjectResult,
+} from '../../../shared/issue.ts'
+import {
+  bulkUpdateIssues,
+  listIssues,
+  moveIssue as saveMove,
+  moveIssueToProject as saveMoveToProject,
+  updateIssue as saveIssue,
+} from './api'
 
 /** The issue fields an update touches (the description pair is stored in two fields). */
 function appliedFields(changes: IssueUpdate): Partial<Issue> {
@@ -13,31 +27,42 @@ function appliedFields(changes: IssueUpdate): Partial<Issue> {
   return applied
 }
 
-/** Loads the issues and keeps them in sync with edits (optimistic, with rollback). */
-export function useIssues() {
+/** Loads one project's issues and keeps them in sync with edits (optimistic, with rollback). */
+export function useIssues(projectId: string) {
   const [issues, setIssues] = useState<Issue[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Only the newest load may write state, so a slow reply for another project is ignored.
+  const loadRef = useRef(0)
 
   const reload = useCallback(async () => {
+    const load = ++loadRef.current
     try {
-      setIssues(await listIssues())
+      const loaded = await listIssues(projectId)
+      if (load !== loadRef.current) return
+      setIssues(loaded)
       setError(null)
     } catch (err) {
+      if (load !== loadRef.current) return
       setError(err instanceof Error ? err.message : 'Could not load issues')
     } finally {
-      setLoading(false)
+      if (load === loadRef.current) setLoading(false)
     }
-  }, [])
+  }, [projectId])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch
     void reload()
   }, [reload])
 
-  const addIssue = useCallback((issue: Issue) => {
-    setIssues((current) => [...current, issue])
-  }, [])
+  /** Adds a created issue. One from another project doesn't belong on this board and is ignored. */
+  const addIssue = useCallback(
+    (issue: Issue) => {
+      if (issue.projectId !== projectId) return
+      setIssues((current) => [...current, issue])
+    },
+    [projectId],
+  )
 
   /**
    * Shows the change at once, saves it, then swaps in the server's copy. On failure only the
@@ -84,6 +109,17 @@ export function useIssues() {
     [replaceIssues],
   )
 
+  /**
+   * Not optimistic. The moved issue and its descendants leave this project's list (they have new keys in
+   * another project). On failure the state is unchanged and the error is rethrown.
+   */
+  const moveToProject = useCallback(async (id: string, body: MoveToProjectBody): Promise<MoveToProjectResult> => {
+    const result = await saveMoveToProject(id, body)
+    const moved = new Set(result.movedIds)
+    setIssues((current) => current.filter((issue) => !moved.has(issue.id)))
+    return result
+  }, [])
+
   /** All or nothing on the server. On failure the state is unchanged and the error is rethrown. */
   const bulkUpdate = useCallback(
     async (input: BulkIssueUpdate): Promise<Issue[]> => {
@@ -101,8 +137,12 @@ export function useIssues() {
       try {
         await saveIssue(id, { status })
       } catch (err) {
-        setError(err instanceof Error ? `Could not move the issue: ${err.message}` : 'Could not move the issue')
-        void reload() // put the card back where the server says it is
+        const message = err instanceof Error ? `Could not move the issue: ${err.message}` : 'Could not move the issue'
+        // Put the card back where the server says it is. A successful reload clears the error,
+        // so set the message again afterwards (unless a newer load has started since).
+        const load = loadRef.current + 1
+        await reload()
+        if (loadRef.current === load) setError(message)
       }
     },
     [reload],
@@ -118,6 +158,7 @@ export function useIssues() {
     updateIssue,
     moveIssueStatus,
     moveIssue,
+    moveToProject,
     bulkUpdate,
     replaceIssues,
   }

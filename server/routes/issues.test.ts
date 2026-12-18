@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
-import { api, body, closeDatabase, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createIssue, getHierarchy, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
@@ -17,25 +17,25 @@ describe('/api/issues', () => {
   it('creates an issue and lists it', async () => {
     const { cookie } = await signUp()
 
-    const created = await api('/api/issues', { ...json({ title: '  Fix login  ' }), cookie })
+    const created = await api('/api/issues', { ...json({ projectId: await defaultProjectId(), title: '  Fix login  ' }), cookie })
     expect(created.status).toBe(201)
     const { issue } = await body<{ issue: Issue }>(created)
     expect(issue).toMatchObject({ number: 1, title: 'Fix login', status: 'todo', description: null })
 
-    const list = await api('/api/issues', { cookie })
+    const list = await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie })
     expect((await body<{ issues: Issue[] }>(list)).issues).toHaveLength(1)
   })
 
   it('rejects an empty title', async () => {
     const { cookie } = await signUp()
-    const res = await api('/api/issues', { ...json({ title: '   ' }), cookie })
+    const res = await api('/api/issues', { ...json({ projectId: await defaultProjectId(), title: '   ' }), cookie })
     expect(res.status).toBe(400)
     expect((await body<{ error: string }>(res)).error).toBe('Title is required')
   })
 
   it('moves an issue to another status', async () => {
     const { cookie } = await signUp()
-    const { issue } = await body<{ issue: Issue }>(await api('/api/issues', { ...json({ title: 'Ship it' }), cookie }))
+    const { issue } = await body<{ issue: Issue }>(await api('/api/issues', { ...json({ projectId: await defaultProjectId(), title: 'Ship it' }), cookie }))
 
     const res = await api(`/api/issues/${issue.id}`, {
       method: 'PATCH',
@@ -95,7 +95,7 @@ describe('E18-E19: create defaults', () => {
     const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic })
     const story = await createIssue(cookie, { title: 'Story', parentId: epic.id })
     const sub = await createIssue(cookie, { title: 'Sub', parentId: story.id })
-    const res = await api('/api/issues', { ...send('POST', { title: 'Too deep', parentId: sub.id }), cookie })
+    const res = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'Too deep', parentId: sub.id }), cookie })
     expect(res.status).toBe(400)
     expect(await body<ErrBody>(res)).toEqual({
       error: `BRK-${sub.number} is on the bottom level, so it can't have child issues.`,
@@ -109,7 +109,7 @@ describe('E18-E19: create defaults', () => {
     expect((await api(`/api/hierarchy/types/${ids['Sub-task']}`, { ...send('DELETE'), cookie })).status).toBe(200)
     expect((await getHierarchy(cookie)).levels[2].types).toHaveLength(0)
     const story = await createIssue(cookie, { title: 'Story', typeId: ids.Story })
-    const res = await api('/api/issues', { ...send('POST', { title: 'Child', parentId: story.id }), cookie })
+    const res = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'Child', parentId: story.id }), cookie })
     expect(res.status).toBe(400)
     expect(await body<ErrBody>(res)).toEqual({ error: 'The "Sub-task" level has no issue types yet.', field: 'typeId' })
   })
@@ -126,7 +126,7 @@ describe('E20: id validation on create', () => {
       [{ parentId: unknown }, 'Parent issue not found', 'parentId'],
     ]
     for (const [extra, error, field] of cases) {
-      const res = await api('/api/issues', { ...send('POST', { title: 'X', ...extra }), cookie })
+      const res = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'X', ...extra }), cookie })
       expect(res.status).toBe(400)
       expect(await body<ErrBody>(res)).toEqual({ error, field })
     }
@@ -139,7 +139,7 @@ describe('E21: depth rules on create', () => {
     const { cookie } = await signUp()
     const ids = await defaultTypeIds()
     const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic })
-    const res = await api('/api/issues', { ...send('POST', { title: 'E2', typeId: ids.Epic, parentId: epic.id }), cookie })
+    const res = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'E2', typeId: ids.Epic, parentId: epic.id }), cookie })
     expect(res.status).toBe(400)
     expect(await body<ErrBody>(res)).toEqual({
       error: `Epic issues are on the top level ("Epic"), so they can't have a parent.`,
@@ -152,14 +152,14 @@ describe('E21: depth rules on create', () => {
     const ids = await defaultTypeIds()
     const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic })
     const story = await createIssue(cookie, { title: 'Story', parentId: epic.id })
-    const a = await api('/api/issues', { ...send('POST', { title: 'x', typeId: ids.Story, parentId: story.id }), cookie })
+    const a = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'x', typeId: ids.Story, parentId: story.id }), cookie })
     expect(a.status).toBe(400)
     expect(await body<ErrBody>(a)).toEqual({
       error: `BRK-${story.number} is on the "Standard" level. A Story's parent must be on the "Epic" level.`,
       field: 'parentId',
     })
     const b = await api('/api/issues', {
-      ...send('POST', { title: 'y', typeId: ids['Sub-task'], parentId: epic.id }),
+      ...send('POST', { projectId: await defaultProjectId(), title: 'y', typeId: ids['Sub-task'], parentId: epic.id }),
       cookie,
     })
     expect(b.status).toBe(400)
@@ -172,7 +172,7 @@ describe('E21: depth rules on create', () => {
     const { cookie } = await signUp()
     const ids = await defaultTypeIds()
     const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic })
-    const res = await api('/api/issues', { ...send('POST', { title: 'S', typeId: ids.Story, parentId: epic.id }), cookie })
+    const res = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'S', typeId: ids.Story, parentId: epic.id }), cookie })
     expect(res.status).toBe(201)
     expect((await body<IssueRes>(res)).issue.parentId).toBe(epic.id)
   })
@@ -303,8 +303,8 @@ describe('E27-E29', () => {
 
   it('E29: title of 200 characters works, 201 -> 400', async () => {
     const { cookie } = await signUp()
-    expect((await api('/api/issues', { ...send('POST', { title: 'a'.repeat(200) }), cookie })).status).toBe(201)
-    const res = await api('/api/issues', { ...send('POST', { title: 'a'.repeat(201) }), cookie })
+    expect((await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'a'.repeat(200) }), cookie })).status).toBe(201)
+    const res = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'a'.repeat(201) }), cookie })
     expect(res.status).toBe(400)
     expect((await body<ErrBody>(res)).field).toBe('title')
   })

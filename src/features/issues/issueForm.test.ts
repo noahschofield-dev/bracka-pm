@@ -29,6 +29,7 @@ describe('parentOptions', () => {
 describe('filterParentOptions', () => {
   const opt = (number: number, title: string): ParentOption => ({
     id: `o${number}`,
+    key: `BRK-${number}`,
     number,
     title,
     typeName: 'Epic',

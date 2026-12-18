@@ -1,0 +1,26 @@
+@use '../../styles/tokens' as *;
+
+.project-form {
+  display: flex;
+  flex-direction: column;
+  gap: $space-4;
+
+  &__error {
+    margin: 0;
+    padding: $space-2 $space-3;
+    border-radius: $radius-md;
+    background: $color-error-tint;
+    color: $color-error;
+    font-size: 0.8125rem;
+  }
+
+  &__hint {
+    margin: $space-1 0 0;
+    color: $color-text-muted;
+    font-size: 0.75rem;
+
+    &--warning {
+      color: $color-warning;
+    }
+  }
+}
