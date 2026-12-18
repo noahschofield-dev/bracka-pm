@@ -32,3 +32,28 @@ export async function issueByKey(cookie: string, key: string): Promise<Issue> {
   if (res.status !== 200) throw new Error(`by-key ${key} failed: ${res.status}`)
   return (await body<{ issue: Issue }>(res)).issue
 }
+
+/** POST /api/issues/:id/projects: adds an issue without a parent to another project. */
+export const addToProject = (cookie: string, issueId: string, projectId: string) =>
+  api(`/api/issues/${issueId}/projects`, { ...send('POST', { projectId }), cookie })
+
+/** DELETE /api/issues/:id/projects/:projectId */
+export const removeFromProject = (cookie: string, issueId: string, projectId: string) =>
+  api(`/api/issues/${issueId}/projects/${projectId}`, { ...send('DELETE'), cookie })
+
+/** PATCH /api/issues/:id/projects/:projectId: the issue's section in that project. */
+export const setSection = (cookie: string, issueId: string, projectId: string, sectionId: string) =>
+  api(`/api/issues/${issueId}/projects/${projectId}`, { ...send('PATCH', { sectionId }), cookie })
+
+export const createSection = (cookie: string, projectId: string, name: string) =>
+  api(`/api/projects/${projectId}/sections`, { ...send('POST', { name }), cookie })
+
+export const updateSection = (cookie: string, projectId: string, sectionId: string, payload: unknown) =>
+  api(`/api/projects/${projectId}/sections/${sectionId}`, { ...send('PATCH', payload), cookie })
+
+/** DELETE /api/projects/:id/sections/:sectionId?moveTo=... (leave `moveTo` out to test the refusal). */
+export const deleteSection = (cookie: string, projectId: string, sectionId: string, moveTo?: string) =>
+  api(`/api/projects/${projectId}/sections/${sectionId}${moveTo ? `?moveTo=${moveTo}` : ''}`, {
+    ...send('DELETE'),
+    cookie,
+  })

@@ -4,7 +4,7 @@ import { LABELS_PER_ISSUE_MAX, issueKey } from '../../shared/issue.ts'
 import { db } from '../db/index.ts'
 import { issue, issueLabel, label, project, user } from '../db/schema.ts'
 import { HierarchyRuleError } from '../hierarchy/rules.ts'
-import type { Executor, IssueScope } from '../hierarchy/queries.ts'
+import { listedIssueIds, type Executor, type IssueScope } from '../hierarchy/queries.ts'
 
 /** A 400 about one field, with a message that is safe to show to people. */
 export class IssueFieldError extends HierarchyRuleError {
@@ -133,7 +133,7 @@ export async function getLabelsByIssue(executor: Executor, scope: IssueScope): P
     .innerJoin(label, eq(label.id, issueLabel.labelId))
   const rows = await (Array.isArray(scope)
     ? query.where(inArray(issueLabel.issueId, scope))
-    : query.innerJoin(issue, eq(issue.id, issueLabel.issueId)).where(eq(issue.projectId, scope.projectId))
+    : query.where(sql`${issueLabel.issueId} in ${listedIssueIds(scope.projectId)}`)
   ).orderBy(...labelOrder)
   for (const row of rows) {
     const list = map.get(row.issueId)

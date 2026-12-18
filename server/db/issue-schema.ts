@@ -17,7 +17,7 @@ import { ISSUE_PRIORITIES, ISSUE_STATUSES } from '../../shared/issue.ts'
 import { DESCRIPTION_FORMATS } from '../../shared/richText.ts'
 import { user } from './auth-schema.ts'
 import { issueType } from './hierarchy-schema.ts'
-import { project } from './project-schema.ts'
+import { project, projectSection } from './project-schema.ts'
 
 export const issueStatus = pgEnum('issue_status', ISSUE_STATUSES)
 export const issuePriority = pgEnum('issue_priority', ISSUE_PRIORITIES)
@@ -42,6 +42,8 @@ export const issue = pgTable(
     typeId: uuid('type_id').notNull().references(() => issueType.id, { onDelete: 'restrict' }),
     // The parent sits on the level directly above. Null for top-level or unparented issues.
     parentId: uuid('parent_id').references((): AnyPgColumn => issue.id, { onDelete: 'restrict' }),
+    // The issue's section in its home project. Set exactly when parent_id is null (a child follows its root item).
+    sectionId: uuid('section_id').references(() => projectSection.id, { onDelete: 'restrict' }),
     assigneeId: text('assignee_id').references(() => user.id, { onDelete: 'set null' }),
     // Set to the creator on create. Null only if that user is later deleted.
     reporterId: text('reporter_id').references(() => user.id, { onDelete: 'set null' }),
@@ -68,8 +70,10 @@ export const issue = pgTable(
     index('issue_type_id_idx').on(table.typeId),
     uniqueIndex('issue_rank_unique_idx').on(table.rank),
     index('issue_assignee_id_idx').on(table.assigneeId),
+    index('issue_section_id_idx').on(table.sectionId),
     check('issue_dates_order_chk', sql`${table.startDate} IS NULL OR ${table.dueDate} IS NULL OR ${table.dueDate} >= ${table.startDate}`),
     check('issue_estimate_range_chk', sql`${table.estimate} IS NULL OR (${table.estimate} >= 0 AND ${table.estimate} <= 9999)`),
+    check('issue_section_root_chk', sql`(${table.parentId} IS NULL) = (${table.sectionId} IS NOT NULL)`),
   ],
 )
 
@@ -88,4 +92,31 @@ export const issueKeyAlias = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.projectId, table.number] }), index('issue_key_alias_issue_id_idx').on(table.issueId)],
+)
+
+// An issue without a parent can also be listed in other projects, with its own section and order
+// there. Its home project is issue.project_id and never has a row here. `rank` is unique across
+// this table and issue.rank together (enforced by the server under the hierarchy lock).
+export const issueProject = pgTable(
+  'issue_project',
+  {
+    issueId: uuid('issue_id')
+      .notNull()
+      .references(() => issue.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    sectionId: uuid('section_id')
+      .notNull()
+      .references(() => projectSection.id, { onDelete: 'restrict' }),
+    // Fractional order key (shared/rank.ts), the issue's place in this project's list.
+    rank: text('rank').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issueId, table.projectId] }),
+    index('issue_project_project_id_idx').on(table.projectId),
+    index('issue_project_section_id_idx').on(table.sectionId),
+    uniqueIndex('issue_project_rank_unique_idx').on(table.rank),
+  ],
 )

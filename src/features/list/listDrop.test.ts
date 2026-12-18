@@ -99,3 +99,33 @@ describe('E45: planMoveStep', () => {
     expect(planMoveStep(nb, 'zzz', 'up')).toBeNull()
   })
 })
+
+describe('moveTargetCheck: other projects', () => {
+  it('E39: a parent with another projectId is refused with the project message', () => {
+    const foreignEpic = makeIssue({ title: 'F', typeId: 't-epic', projectId: 'p-ops', key: 'OPS-9' })
+    const story = makeIssue({ title: 'St', typeId: 't-story' })
+    expect(moveTargetCheck([foreignEpic, story], hierarchy, story.id, foreignEpic.id)).toBe(
+      'OPS-9 is in another project. A parent must be in the same project.',
+    )
+  })
+
+  it('E24: an item that is also in other projects is refused', () => {
+    const epic = makeIssue({ title: 'E', typeId: 't-epic' })
+    const multi = makeIssue({
+      title: 'M',
+      typeId: 't-story',
+      extraProjects: [{ projectId: 'p-ops', sectionId: 's-ops-1', rank: 'z' }],
+    })
+    expect(moveTargetCheck([epic, multi], hierarchy, multi.id, epic.id)).toBe(
+      "it's also in other projects. Remove it from them first.",
+    )
+  })
+
+  it('moving to the top level is still always allowed', () => {
+    const multi = makeIssue({
+      typeId: 't-story',
+      extraProjects: [{ projectId: 'p-ops', sectionId: 's-ops-1', rank: 'z' }],
+    })
+    expect(moveTargetCheck([multi], hierarchy, multi.id, null)).toBeNull()
+  })
+})

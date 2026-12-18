@@ -15,6 +15,8 @@ const base: CardRecord = {
   assigneeKey: 'unassigned',
   assigneeName: 'Unassigned',
   assigneeInitials: null,
+  sectionKey: 's-brk-1',
+  sectionName: 'Untitled section',
   priority: 'medium',
   dueDate: null,
   dueLabel: null,

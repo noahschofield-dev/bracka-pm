@@ -25,6 +25,10 @@ export interface CardRecord {
   assigneeName: string
   /** Initials of a known assignee. Null when unassigned or the user is unknown (the card shows "?"). */
   assigneeInitials: string | null
+  /** The id of the section the card is in (in the open project), or 'unknown'. Section swimlanes group on this. */
+  sectionKey: string
+  /** The section's name, or "Unknown section". */
+  sectionName: string
   priority: IssuePriority
   dueDate: string | null
   /** Short text such as "Due 17 Dec". */

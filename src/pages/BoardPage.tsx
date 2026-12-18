@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { PlusIcon, RowsIcon } from '@phosphor-icons/react'
+import { ColumnsIcon, PlusIcon, RowsIcon } from '@phosphor-icons/react'
 import PageButton from '../components/Buttons/PageButton'
 import KanbanBoard from '../components/KanbanBoard/KanbanBoard'
 import PageHeader from '../components/PageHeader/PageHeader'
@@ -19,9 +19,19 @@ import './BoardPage.scss'
 export default function BoardPage() {
   const project = useCurrentProject()
   const { projects } = useProjects()
-  const { issues, loading, error, setError, addIssue, updateIssue, moveIssueStatus, moveToProject } = useIssues(
-    project.id,
-  )
+  const {
+    issues,
+    loading,
+    error,
+    setError,
+    addIssue,
+    updateIssue,
+    moveIssueStatus,
+    moveToProject,
+    addToProject,
+    removeFromProject,
+    setSection,
+  } = useIssues(project.id)
   // An archived project can be read but not changed.
   const readOnly = project.archivedAt !== null
   const { hierarchy, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
@@ -58,7 +68,9 @@ export default function BoardPage() {
   function onCreated(issue: Issue, { keepOpen }: { keepOpen: boolean }) {
     addIssue(issue)
     addLabels(issue.labels)
-    if (issue.projectId !== project.id) {
+    // An issue under an item that was added here from another project is shown on this board too.
+    const shownHere = issue.projectId === project.id || issues.some((other) => other.id === issue.parentId)
+    if (!shownHere) {
       const target = projects.find((p) => p.id === issue.projectId)
       if (target) setNotice({ text: `${issue.key} was created in ${target.name}.`, to: `/p/${target.key}/board` })
     }
@@ -84,10 +96,25 @@ export default function BoardPage() {
     setFocusBoard((tick) => tick + 1)
   }
 
-  function toggleGroupBy() {
-    const next: GroupBy = groupBy === 'assignee' ? 'none' : 'assignee'
+  /** The two groupings are mutually exclusive: pressing the active one turns grouping off. */
+  function toggleGroupBy(kind: 'assignee' | 'section') {
+    const next: GroupBy = groupBy === kind ? 'none' : kind
     setGroupBy(next)
     writeGroupBy(next)
+  }
+
+  /** Removing an issue from the open project takes it off this board: close the panel and say where it still is. */
+  async function onRemoveFromProject(id: string, projectId: string) {
+    const before = issues.find((issue) => issue.id === id)
+    const saved = await removeFromProject(id, projectId)
+    if (projectId !== project.id || !before) return
+    const home = projects.find((p) => p.id === saved.projectId)
+    setDetailsOpen(false)
+    setNotice({
+      text: `${before.key} was removed from ${project.name}.${home ? ` It's still in ${home.name}.` : ''}`,
+      to: home ? `/p/${home.key}/board` : '',
+    })
+    setFocusBoard((tick) => tick + 1)
   }
 
   async function onUpdate(id: string, changes: Parameters<typeof updateIssue>[1]) {
@@ -114,7 +141,14 @@ export default function BoardPage() {
               variant="secondary"
               icon={<RowsIcon size={14} />}
               aria-pressed={groupBy === 'assignee'}
-              onClick={toggleGroupBy}
+              onClick={() => toggleGroupBy('assignee')}
+            />
+            <PageButton
+              title="Group by section"
+              variant="secondary"
+              icon={<ColumnsIcon size={14} />}
+              aria-pressed={groupBy === 'section'}
+              onClick={() => toggleGroupBy('section')}
             />
             {!readOnly && (
               <PageButton title="Create issue" icon={<PlusIcon size={14} weight="bold" />} onClick={() => openCreate(null)} />
@@ -143,6 +177,8 @@ export default function BoardPage() {
             hierarchy={hierarchy}
             users={users}
             groupBy={groupBy}
+            projectId={project.id}
+            sections={project.sections}
             onMoveIssue={(id, status) => {
               setError(null)
               void moveIssueStatus(id, status)
@@ -181,6 +217,13 @@ export default function BoardPage() {
         onAddChild={(parentId) => openCreate(parentId)}
         onMoveToProject={openMoveToProject}
         readOnly={readOnly}
+        placement={{
+          projects,
+          currentProject: project,
+          onAdd: addToProject,
+          onRemove: onRemoveFromProject,
+          onSetSection: setSection,
+        }}
       />
       <MoveToProjectModal
         open={moveOpen}

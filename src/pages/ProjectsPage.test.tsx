@@ -168,3 +168,14 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(within(dialog).getByLabelText('Name')).toHaveFocus())
   })
 })
+
+describe('ProjectsPage: Sections link', () => {
+  it('E41: every row has a "Sections of <name>" link to /p/<KEY>/sections, archived projects included', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    expect(screen.getByRole('link', { name: 'Sections of Bracka' })).toHaveAttribute('href', '/p/BRK/sections')
+    expect(screen.getByRole('link', { name: 'Sections of Operations' })).toHaveAttribute('href', '/p/OPS/sections')
+    await user.click(screen.getByRole('checkbox', { name: 'Show archived' }))
+    expect(screen.getByRole('link', { name: 'Sections of Old stuff' })).toHaveAttribute('href', '/p/OLD/sections')
+  })
+})

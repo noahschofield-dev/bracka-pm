@@ -1,0 +1,1 @@
+ALTER TABLE "issue" ADD CONSTRAINT "issue_section_root_chk" CHECK (("issue"."parent_id" IS NULL) = ("issue"."section_id" IS NOT NULL));

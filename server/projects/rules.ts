@@ -4,11 +4,12 @@
 import { and, asc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 import type { MoveToProjectBody } from '../../shared/issue.ts'
 import { issueKey } from '../../shared/issue.ts'
-import { issue, issueKeyAlias, project, projectKeyAlias } from '../db/schema.ts'
+import { issue, issueKeyAlias, issueProject, project, projectKeyAlias } from '../db/schema.ts'
 import type { Executor } from '../hierarchy/queries.ts'
 import { HierarchyRuleError, type Tx } from '../hierarchy/rules.ts'
+import { firstSectionId } from './sections.ts'
 
-const archivedMessage = (name: string) => `${name} is archived, so it can't be changed. Restore it first.`
+export const archivedMessage = (name: string) => `${name} is archived, so it can't be changed. Restore it first.`
 
 function ruleError(message: string, field?: string): HierarchyRuleError {
   return new HierarchyRuleError(message, { field })
@@ -140,6 +141,22 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     oldNumbers.map((row) => ({ projectId: current.projectId, number: row.number, issueId: row.id })),
   )
 
+  // The root's section and rank in the target. If it was already an extra item there, that
+  // placement becomes its home placement. Memberships in other projects stay.
+  let sectionId: string
+  let takenRank: string | null = null
+  const [placement] = await tx
+    .select({ sectionId: issueProject.sectionId, rank: issueProject.rank })
+    .from(issueProject)
+    .where(and(eq(issueProject.issueId, id), eq(issueProject.projectId, target.id)))
+  if (placement) {
+    await tx.delete(issueProject).where(and(eq(issueProject.issueId, id), eq(issueProject.projectId, target.id)))
+    sectionId = placement.sectionId
+    takenRank = placement.rank
+  } else {
+    sectionId = await firstSectionId(tx, target.id)
+  }
+
   const first = await allocateNumbers(tx, target.id, ids.length)
   const values = sql.join(
     ids.map((issueId, index) => sql`(${issueId}::uuid, ${first + index}::int)`),
@@ -150,7 +167,9 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     set project_id = ${target.id}::uuid,
         number = v.number,
         updated_at = now(),
-        parent_id = case when issue.id = ${id}::uuid then null else issue.parent_id end
+        parent_id = case when issue.id = ${id}::uuid then null else issue.parent_id end,
+        section_id = case when issue.id = ${id}::uuid then ${sectionId}::uuid else issue.section_id end,
+        rank = case when issue.id = ${id}::uuid and ${takenRank}::text is not null then ${takenRank}::text else issue.rank end
     from (values ${values}) as v(id, number)
     where issue.id = v.id
   `)

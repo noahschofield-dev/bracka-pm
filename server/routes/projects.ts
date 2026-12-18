@@ -9,13 +9,22 @@ import {
   PROJECT_KEY_MESSAGE,
   PROJECT_KEY_PATTERN,
   PROJECT_NAME_MAX,
+  DEFAULT_SECTION_NAME,
+  SECTION_NAME_MAX,
 } from '../../shared/project.ts'
 import { db } from '../db/index.ts'
-import { project, projectKeyAlias } from '../db/schema.ts'
-import { HierarchyRuleError, ruleErrorResponse, validationErrorResponse, withHierarchyLock } from '../hierarchy/rules.ts'
+import { project, projectKeyAlias, projectSection } from '../db/schema.ts'
+import {
+  HierarchyRuleError,
+  ruleErrorResponse,
+  validationErrorResponse,
+  withHierarchyLock,
+  type Tx,
+} from '../hierarchy/rules.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
 import { loadProject, loadProjects } from '../projects/queries.ts'
-import { assertKeyAvailable } from '../projects/rules.ts'
+import { archivedMessage, assertKeyAvailable } from '../projects/rules.ts'
+import { createSection, deleteSection, updateSection } from '../projects/sections.ts'
 
 const nameSchema = z
   .string('Name is required')
@@ -54,7 +63,31 @@ const updateBody = z
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Nothing to update')
 
+const sectionNameSchema = z
+  .string('Name is required')
+  .trim()
+  .min(1, 'Name is required')
+  .max(SECTION_NAME_MAX, `Name must be ${SECTION_NAME_MAX} characters or fewer`)
+const POSITION_MESSAGE = 'Position must be a whole number from 0'
+const createSectionBody = z.object({ name: sectionNameSchema })
+const updateSectionBody = z
+  .object({
+    name: sectionNameSchema,
+    position: z.number(POSITION_MESSAGE).int(POSITION_MESSAGE).min(0, POSITION_MESSAGE),
+  })
+  .partial()
+  .refine((body) => body.name !== undefined || body.position !== undefined, 'Nothing to update')
+const MOVE_TO_MESSAGE = 'Choose a section to move its work items to'
+const moveToSchema = z.string(MOVE_TO_MESSAGE).pipe(z.uuid(MOVE_TO_MESSAGE))
+
 const notFound = () => new HierarchyRuleError('Not found', { status: 404 })
+
+/** The project must exist (404) and not be archived (400). */
+async function assertProjectOpen(tx: Tx, id: string): Promise<void> {
+  const [current] = await tx.select().from(project).where(eq(project.id, id))
+  if (!current) throw notFound()
+  if (current.archivedAt) throw new HierarchyRuleError(archivedMessage(current.name))
+}
 
 /** The id from the URL, or a 404 for anything that isn't a uuid. */
 function parseId(id: string): string {
@@ -87,6 +120,7 @@ export const projectsRoutes = new Hono<AuthEnv>()
             createdBy: c.get('user').id,
           })
           .returning({ id: project.id })
+        await tx.insert(projectSection).values({ projectId: row.id, name: DEFAULT_SECTION_NAME, position: 0 })
         return row.id
       })
       return c.json({ project: await loadProject(db, id) }, 201)
@@ -152,6 +186,63 @@ export const projectsRoutes = new Hono<AuthEnv>()
         if (!current) throw notFound()
         if (!current.archivedAt) return
         await tx.update(project).set({ archivedAt: null, updatedAt: new Date() }).where(eq(project.id, id))
+      })
+      return c.json({ project: await loadProject(db, id) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Sections. Every write returns the whole project, so the client swaps in the new section list.
+  .post('/:id/sections', async (c) => {
+    try {
+      const id = parseId(c.req.param('id'))
+      const parsed = createSectionBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+
+      await withHierarchyLock(async (tx) => {
+        await assertProjectOpen(tx, id)
+        await createSection(tx, id, parsed.data.name)
+      })
+      return c.json({ project: await loadProject(db, id) }, 201)
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  .patch('/:id/sections/:sectionId', async (c) => {
+    try {
+      const id = parseId(c.req.param('id'))
+      const sectionId = parseId(c.req.param('sectionId'))
+      const parsed = updateSectionBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+
+      await withHierarchyLock(async (tx) => {
+        await assertProjectOpen(tx, id)
+        await updateSection(tx, id, sectionId, parsed.data)
+      })
+      return c.json({ project: await loadProject(db, id) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Deleting a section moves its work items to `moveTo`, a section of the same project.
+  .delete('/:id/sections/:sectionId', async (c) => {
+    try {
+      const id = parseId(c.req.param('id'))
+      const sectionId = parseId(c.req.param('sectionId'))
+
+      await withHierarchyLock(async (tx) => {
+        await assertProjectOpen(tx, id)
+        const [found] = await tx
+          .select({ id: projectSection.id })
+          .from(projectSection)
+          .where(and(eq(projectSection.id, sectionId), eq(projectSection.projectId, id)))
+        if (!found) throw notFound()
+        const moveTo = moveToSchema.safeParse(c.req.query('moveTo'))
+        if (!moveTo.success) throw new HierarchyRuleError(MOVE_TO_MESSAGE, { field: 'moveTo' })
+        await deleteSection(tx, id, sectionId, moveTo.data)
       })
       return c.json({ project: await loadProject(db, id) })
     } catch (err) {

@@ -1,0 +1,75 @@
+@use '../styles/tokens' as *;
+
+.sections-page {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+  max-width: 48rem;
+  min-height: 0;
+
+  &__intro {
+    margin: 0;
+    color: $color-text-muted;
+    font-size: 0.8125rem;
+  }
+
+  &__archived {
+    margin: 0;
+    padding: $space-2 $space-3;
+    border-radius: $radius-md;
+    background: $color-warning-tint;
+    color: $color-warning;
+    font-size: 0.8125rem;
+  }
+
+  &__error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $space-3;
+    margin: 0;
+    padding: $space-2 $space-3;
+    border-radius: $radius-md;
+    background: $color-error-tint;
+    color: $color-error;
+    font-size: 0.8125rem;
+  }
+
+  &__list {
+    display: flex;
+    flex-direction: column;
+    gap: $space-1;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    padding: $space-2 $space-3;
+    border: 1px solid $color-border;
+    border-radius: $radius-md;
+    background: $color-bg;
+  }
+
+  // A long name wraps, so the buttons stay in view.
+  &__name {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  &__buttons {
+    display: flex;
+    flex: none;
+    gap: $space-1;
+
+    .page-button {
+      padding: $space-1 $space-2;
+    }
+  }
+}

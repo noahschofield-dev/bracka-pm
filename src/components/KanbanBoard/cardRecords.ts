@@ -1,10 +1,15 @@
 import { isOverdue } from '../../../shared/dates.ts'
 import type { Hierarchy, IssueType } from '../../../shared/hierarchy.ts'
 import type { Issue } from '../../../shared/issue.ts'
+import type { ProjectSection } from '../../../shared/project.ts'
 import { userInitials, type UserSummary } from '../../../shared/user.ts'
 import { formatDateOnly, formatDateOnlyLong } from '../../lib/dates'
+import { sectionIdsByIssue } from '../../features/projects/placement'
 import { UNASSIGNED_KEY } from './assignee'
 import type { CardRecord } from './IssueCard'
+
+/** The swimlane key of a card whose section isn't among the project's sections. */
+export const UNKNOWN_SECTION_KEY = 'unknown'
 
 /** Turns issues into the records the Kanban board and its card template work with. */
 export function buildCardRecords(
@@ -12,18 +17,23 @@ export function buildCardRecords(
   hierarchy: Hierarchy | null,
   users: UserSummary[] | null,
   today: string,
+  /** The open project and its sections: each card's section is the one it has in this project. */
+  project: { projectId: string; sections: ProjectSection[] },
 ): CardRecord[] {
   const typesById = new Map<string, IssueType>(
     (hierarchy?.levels ?? []).flatMap((level) => level.types.map((type) => [type.id, type] as const)),
   )
   const keysById = new Map(issues.map((i) => [i.id, i.key]))
   const usersById = new Map((users ?? []).map((u) => [u.id, u]))
+  const sectionsById = new Map(project.sections.map((s) => [s.id, s]))
+  const sectionOf = sectionIdsByIssue(issues, project.projectId)
 
   return issues.map((i) => {
     const type = typesById.get(i.typeId)
     const parentKey = i.parentId ? keysById.get(i.parentId) : undefined
     const assignee = i.assigneeId ? usersById.get(i.assigneeId) : undefined
     const overdue = isOverdue(i.dueDate, i.status, today)
+    const section = sectionsById.get(sectionOf.get(i.id) ?? '')
     return {
       id: i.id,
       code: i.key,
@@ -37,6 +47,8 @@ export function buildCardRecords(
       assigneeKey: i.assigneeId ?? UNASSIGNED_KEY,
       assigneeName: i.assigneeId === null ? 'Unassigned' : (assignee?.name ?? 'Unknown user'),
       assigneeInitials: assignee ? userInitials(assignee.name, assignee.email) : null,
+      sectionKey: section ? section.id : UNKNOWN_SECTION_KEY,
+      sectionName: section ? section.name : 'Unknown section',
       priority: i.priority,
       dueDate: i.dueDate,
       dueLabel: i.dueDate ? `Due ${formatDateOnly(i.dueDate, today)}` : null,

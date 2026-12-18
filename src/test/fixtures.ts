@@ -42,6 +42,10 @@ export const project: Project = {
   color: '#4f46e5',
   createdAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-01T10:00:00.000Z',
+  sections: [
+    { id: 's-brk-1', name: 'Untitled section', position: 0 },
+    { id: 's-brk-2', name: 'Backlog', position: 1 },
+  ],
   ...projectDefaults,
 }
 
@@ -53,6 +57,7 @@ export const otherProject: Project = {
   color: '#16a34a',
   createdAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-01T10:00:00.000Z',
+  sections: [{ id: 's-ops-1', name: 'Untitled section', position: 0 }],
   ...projectDefaults,
 }
 
@@ -71,6 +76,8 @@ export function makeIssue(overrides: Partial<Issue> = {}): Issue {
     status: 'todo',
     typeId: 't-task',
     parentId: null,
+    sectionId: overrides.parentId ? null : 's-brk-1',
+    extraProjects: [],
     rank: `a${counter}`,
     assigneeId: null,
     reporterId: ada.id,

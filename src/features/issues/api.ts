@@ -40,6 +40,28 @@ export async function moveIssueToProject(id: string, body: MoveToProjectBody): P
   return apiRequest<MoveToProjectResult>(`/api/issues/${id}/move-to-project`, { method: 'POST', body: JSON.stringify(body) })
 }
 
+/** Adds an issue without a parent to another project. */
+export async function addIssueToProject(id: string, projectId: string): Promise<Issue> {
+  return (
+    await apiRequest<{ issue: Issue }>(`/api/issues/${id}/projects`, { method: 'POST', body: JSON.stringify({ projectId }) })
+  ).issue
+}
+
+/** Removes an issue from one of its other projects. */
+export async function removeIssueFromProject(id: string, projectId: string): Promise<Issue> {
+  return (await apiRequest<{ issue: Issue }>(`/api/issues/${id}/projects/${projectId}`, { method: 'DELETE' })).issue
+}
+
+/** Changes the issue's section in one project (its home project or another it is in). */
+export async function setIssueSection(id: string, projectId: string, sectionId: string): Promise<Issue> {
+  return (
+    await apiRequest<{ issue: Issue }>(`/api/issues/${id}/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sectionId }),
+    })
+  ).issue
+}
+
 /** Changes several issues at once, all or nothing. Returns the changed issues in rank order. */
 export async function bulkUpdateIssues(input: BulkIssueUpdate): Promise<Issue[]> {
   return (await apiRequest<{ issues: Issue[] }>('/api/issues/bulk', { method: 'POST', body: JSON.stringify(input) }))

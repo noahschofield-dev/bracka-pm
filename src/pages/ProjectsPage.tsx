@@ -121,6 +121,13 @@ export default function ProjectsPage() {
                     {project.description}
                   </td>
                   <td className="projects-page__actions">
+                    <Link
+                      className="page-button page-button--tertiary"
+                      to={`/p/${project.key}/sections`}
+                      aria-label={`Sections of ${project.name}`}
+                    >
+                      <span className="page-button__text">Sections</span>
+                    </Link>
                     {archived ? (
                       <PageButton
                         title="Restore"

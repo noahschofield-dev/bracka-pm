@@ -11,6 +11,7 @@ import {
   type IssueStatus,
 } from '../../../shared/issue.ts'
 import { compareRanks } from '../../../shared/rank.ts'
+import { rankIn } from '../projects/placement'
 import type { UserSummary } from '../../../shared/user.ts'
 import type { ListSortKey } from './listColumns'
 import { isFiltered, type ListQuery } from './listQuery'
@@ -52,6 +53,8 @@ export interface ListIssueRow {
   isContext: boolean
   /** The TreeGrid expandStateMapping. */
   expanded: boolean
+  /** The issue's home is another project: it is listed here because it was added to this project. */
+  foreign: boolean
 }
 
 export interface ListAddRow {
@@ -67,6 +70,8 @@ export interface ListAddRow {
 export type ListRow = ListIssueRow | ListAddRow
 
 export interface BuildListRowsInput {
+  /** The open project: root rows are ordered by each issue's rank in this project. */
+  projectId: string
   issues: Issue[]
   hierarchy: Hierarchy | null
   users: UserSummary[] | null
@@ -182,11 +187,11 @@ export function compareSiblings(
 }
 
 export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; matchIds: Set<string>; filtered: boolean } {
-  const { issues, hierarchy, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder } = input
+  const { projectId, issues, hierarchy, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder } = input
   const filtered = isFiltered(query)
 
   const byId = new Map(issues.map((issue) => [issue.id, issue]))
-  const ranks = new Map(issues.map((issue) => [issue.id, issue.rank]))
+  const ranks = new Map(issues.map((issue) => [issue.id, rankIn(issue, projectId)]))
   const typeById = new Map<string, { type: IssueType; levelIndex: number }>()
   hierarchy?.levels.forEach((level, levelIndex) => {
     for (const type of level.types) typeById.set(type.id, { type, levelIndex })
@@ -250,6 +255,7 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
       updatedAt: issue.updatedAt,
       isContext: !matchIds.has(issue.id),
       expanded: false,
+      foreign: issue.projectId !== projectId,
     })
   }
 

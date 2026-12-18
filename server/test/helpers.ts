@@ -9,7 +9,7 @@ import { app } from '../app.ts'
 import { auth } from '../auth.ts'
 import { db, pool } from '../db/index.ts'
 import { seedDefaultHierarchy } from '../hierarchy/defaults.ts'
-import { issueType, project } from '../db/schema.ts'
+import { issueType, project, projectSection } from '../db/schema.ts'
 import { seedDefaultProject } from '../projects/defaults.ts'
 import { assertTestDatabaseName } from './test-database.ts'
 
@@ -30,6 +30,18 @@ export async function resetDatabase(): Promise<void> {
 /** The id of the seeded default project (key BRK). Call it after resetDatabase(). */
 export async function defaultProjectId(): Promise<string> {
   const [row] = await db.select({ id: project.id }).from(project).where(eq(project.key, 'BRK'))
+  return row.id
+}
+
+/** The id of the first section of the default project (key BRK). Call it after resetDatabase(). */
+export async function defaultSectionId(): Promise<string> {
+  const [row] = await db
+    .select({ id: projectSection.id })
+    .from(projectSection)
+    .innerJoin(project, eq(project.id, projectSection.projectId))
+    .where(eq(project.key, 'BRK'))
+    .orderBy(projectSection.position)
+    .limit(1)
   return row.id
 }
 

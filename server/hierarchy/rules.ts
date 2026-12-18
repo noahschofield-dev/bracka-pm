@@ -1,7 +1,7 @@
 // The one place that enforces the issue hierarchy rules. Routes call these functions and
 // never re-implement a rule. Every write that can change the tree or the hierarchy runs
 // inside withHierarchyLock, so the checks below are race-free.
-import { and, asc, eq, isNull, ne, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, ne, sql, type SQL } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { z } from 'zod'
 import type { ApiErrorBody } from '../../shared/api.ts'
@@ -23,7 +23,7 @@ import {
 import { issueKey } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
-import { hierarchyLevel, issue, issueType, project } from '../db/schema.ts'
+import { hierarchyLevel, issue, issueProject, issueType, project, projectSection } from '../db/schema.ts'
 import { conflictsFor, getAncestors, rankOrder, type Executor, type IssueRow } from './queries.ts'
 
 /** The Postgres advisory lock that serializes every hierarchy and tree write. */
@@ -205,6 +205,50 @@ export async function assertNoCycle(executor: Executor, subject: KeyedIssueRow, 
   }
 }
 
+/**
+ * I11: only issues without a parent can be in other projects. Giving a parent to an issue that is
+ * in other projects is refused until it's removed from them.
+ */
+export async function assertNoExtraProjects(executor: Executor, subject: KeyedIssueRow): Promise<void> {
+  const rows = await executor
+    .select({ name: project.name })
+    .from(issueProject)
+    .innerJoin(project, eq(project.id, issueProject.projectId))
+    .where(eq(issueProject.issueId, subject.id))
+    .orderBy(asc(project.key))
+  if (rows.length === 0) return
+  const names = rows.slice(0, 5).map((row) => row.name)
+  const more = rows.length - names.length
+  throw ruleError(
+    `${issueKey(subject.projectKey, subject.number)} is also in ${names.join(', ')}${more > 0 ? `, and ${more} more` : ''}. Remove it from there before giving it a parent.`,
+    'parentId',
+  )
+}
+
+/**
+ * I9: the section an issue has once its parent is `parentId`. An issue that gets a parent has none.
+ * One that loses its parent takes the section of the root item it was under. One that stays
+ * a root item keeps its section.
+ */
+export async function sectionForParent(
+  executor: Executor,
+  current: KeyedIssueRow,
+  parentId: string | null,
+): Promise<string | null> {
+  if (parentId !== null) return null
+  if (current.parentId === null) return current.sectionId
+  const [root] = await getAncestors(executor, current.id)
+  if (root?.sectionId) return root.sectionId
+  const [first] = await executor
+    .select({ id: projectSection.id })
+    .from(projectSection)
+    .where(eq(projectSection.projectId, current.projectId))
+    .orderBy(asc(projectSection.position))
+    .limit(1)
+  if (!first) throw new Error('A project has no sections')
+  return first.id
+}
+
 /** D4: changing to a type on another level must leave the parent and every child one level apart. */
 export async function assertTypeChangeAllowed(
   executor: Executor,
@@ -303,7 +347,7 @@ export async function checkIssueUpdate(
   executor: Executor,
   id: string,
   body: { typeId?: string; parentId?: string | null },
-): Promise<void> {
+): Promise<{ sectionId?: string | null }> {
   const current = await getIssueRow(executor, id)
   if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
   const h = await loadHierarchy(executor)
@@ -331,45 +375,67 @@ export async function checkIssueUpdate(
       typeId: parent.typeId,
     })
   }
+  if (typeof body.parentId === 'string') await assertNoExtraProjects(executor, current)
+  // The section to write with the parent. Undefined when the body doesn't change the parent.
+  return body.parentId === undefined ? {} : { sectionId: await sectionForParent(executor, current, body.parentId) }
 }
 
 // ---------------------------------------------------------------------------------------
 // Ranks
 
-/** The rank for a new issue: after every existing issue. */
+/**
+ * I13: ranks are unique across issue.rank and issue_project.rank together, so every rank lookup
+ * reads both tables. The rank for a new issue (or a new extra placement): after every existing one.
+ */
 export async function rankForNewIssue(executor: Executor): Promise<string> {
-  const [last] = await executor.select({ rank: issue.rank }).from(issue).orderBy(sql`${rankOrder} desc`).limit(1)
-  return rankBetween(last?.rank ?? null, null)
+  const result = await executor.execute<{ rank: string | null }>(sql`
+    select max(r.rank collate "C") as rank
+    from (select rank from issue union all select rank from issue_project) r
+  `)
+  return rankBetween(result.rows[0]?.rank ?? null, null)
 }
 
+/**
+ * The closest rank (over both tables) after or before `rank`, leaving out `excludeRank`, which is
+ * the rank the moved item has now and is about to give up.
+ */
 async function neighbourRank(
   executor: Executor,
   rank: string,
   direction: 'next' | 'previous',
-  excludeId: string,
+  excludeRank: string,
 ): Promise<string | null> {
-  const compare =
-    direction === 'next'
-      ? sql`${issue.rank} collate "C" > ${rank}::text collate "C"`
-      : sql`${issue.rank} collate "C" < ${rank}::text collate "C"`
-  const [row] = await executor
-    .select({ rank: issue.rank })
-    .from(issue)
-    .where(and(compare, ne(issue.id, excludeId)))
-    .orderBy(sql`${rankOrder} ${direction === 'next' ? sql`asc` : sql`desc`}`)
-    .limit(1)
-  return row?.rank ?? null
+  const compare = direction === 'next' ? sql`>` : sql`<`
+  const order = direction === 'next' ? sql`asc` : sql`desc`
+  const result = await executor.execute<{ rank: string }>(sql`
+    select r.rank
+    from (select rank from issue union all select rank from issue_project) r
+    where r.rank collate "C" ${compare} ${rank}::text collate "C" and r.rank <> ${excludeRank}::text
+    order by r.rank collate "C" ${order}
+    limit 1
+  `)
+  return result.rows[0]?.rank ?? null
+}
+
+/** What a move writes. With `extraProjectId`, only that issue_project row's rank changes. */
+export interface MovePlan {
+  parentId: string | null
+  sectionId: string | null
+  rank: string
+  extraProjectId: string | null
 }
 
 /**
- * Validates a move and works out where it lands. Returns the new parent and rank for the
- * caller to write in the same transaction. `parentId: undefined` keeps the current parent.
+ * Validates a move and works out where it lands. Returns the new parent, section and rank for the
+ * caller to write in the same transaction. `parentId: undefined` keeps the current parent. At the
+ * top level the order is that of one project: the home project, or the extra project named by
+ * `projectId`. Under a parent the order is always issue.rank.
  */
 export async function planMove(
   executor: Executor,
   id: string,
-  body: { parentId?: string | null; beforeId?: string; afterId?: string },
-): Promise<{ parentId: string | null; rank: string }> {
+  body: { parentId?: string | null; beforeId?: string; afterId?: string; projectId?: string },
+): Promise<MovePlan> {
   const current = await getIssueRow(executor, id)
   if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
 
@@ -383,48 +449,99 @@ export async function planMove(
       key: issueKey(parent.projectKey, parent.number),
       typeId: parent.typeId,
     })
+    await assertNoExtraProjects(executor, current)
+  }
+  const sectionId = await sectionForParent(executor, current, targetParentId)
+  const topLevel = targetParentId === null
+
+  // Whose order changes: the home project's, unless the request names one of the item's extra projects.
+  let listProjectId = current.projectId
+  let extraProjectId: string | null = null
+  let currentRank = current.rank
+  if (topLevel && body.projectId !== undefined && body.projectId !== current.projectId) {
+    const [target] = await executor.select({ name: project.name }).from(project).where(eq(project.id, body.projectId))
+    if (!target) throw ruleError('Project not found', 'projectId')
+    const key = issueKey(current.projectKey, current.number)
+    if (current.parentId !== null) {
+      const [home] = await executor.select({ name: project.name }).from(project).where(eq(project.id, current.projectId))
+      throw ruleError(`${key} is in ${home?.name ?? 'its project'}. Open it there to move it to the top level.`, 'projectId')
+    }
+    const [placement] = await executor
+      .select({ rank: issueProject.rank })
+      .from(issueProject)
+      .where(and(eq(issueProject.issueId, id), eq(issueProject.projectId, body.projectId)))
+    if (!placement) throw ruleError(`${key} isn't in ${target.name}.`, 'projectId')
+    listProjectId = body.projectId
+    extraProjectId = body.projectId
+    currentRank = placement.rank
+  }
+  const plan = (rank: string): MovePlan => ({ parentId: targetParentId, sectionId, rank, extraProjectId })
+
+  /** A row's rank in the list being reordered, or null when it isn't in that list. */
+  const rankInList = async (row: KeyedIssueRow): Promise<string | null> => {
+    if (!topLevel) return row.projectId === current.projectId ? row.rank : null
+    if (row.projectId === listProjectId) return row.rank
+    const [placement] = await executor
+      .select({ rank: issueProject.rank })
+      .from(issueProject)
+      .where(and(eq(issueProject.issueId, row.id), eq(issueProject.projectId, listProjectId)))
+    return placement?.rank ?? null
   }
 
   const siblingField = body.afterId ? 'afterId' : 'beforeId'
   const siblingId = body.afterId ?? body.beforeId
-  let sibling: KeyedIssueRow | null = null
+  let siblingRank: string | null = null
   if (siblingId) {
-    sibling = await getIssueRow(executor, siblingId)
+    const sibling = await getIssueRow(executor, siblingId)
     if (!sibling) throw ruleError('Sibling issue not found', siblingField)
     if (sibling.id === current.id) throw ruleError("An issue can't be placed next to itself.", siblingField)
-    assertSameProject(current.projectId, sibling, siblingField, 'sibling')
+    siblingRank = await rankInList(sibling)
+    if (siblingRank === null) {
+      throw ruleError(`${issueKey(sibling.projectKey, sibling.number)} is in another project.`, siblingField)
+    }
     if ((sibling.parentId ?? null) !== targetParentId) {
       throw ruleError(`${issueKey(sibling.projectKey, sibling.number)} doesn't have the same parent.`, siblingField)
     }
   }
 
-  let placeAfter: { rank: string } | null = body.afterId ? sibling : null
-  if (!sibling) {
-    // Neither given: go after the last sibling under the target parent.
-    const [last] = await executor
-      .select()
-      .from(issue)
-      .where(
-        and(
-          targetParentId ? eq(issue.parentId, targetParentId) : isNull(issue.parentId),
-          eq(issue.projectId, current.projectId),
-          ne(issue.id, id),
-        ),
-      )
-      .orderBy(sql`${rankOrder} desc`)
-      .limit(1)
-    if (!last) return { parentId: targetParentId, rank: current.rank }
-    placeAfter = last
+  let placeAfter: string | null = body.afterId ? siblingRank : null
+  if (siblingRank === null) {
+    // Neither given: go after the last sibling under the target parent (or in the project's list at the top level).
+    let lastRank: string | undefined
+    if (topLevel) {
+      const result = await executor.execute<{ rank: string }>(sql`
+        select r.rank
+        from (
+          select i.rank, i.id from issue i where i.parent_id is null and i.project_id = ${listProjectId}::uuid
+          union all
+          select ip.rank, ip.issue_id from issue_project ip where ip.project_id = ${listProjectId}::uuid
+        ) r
+        where r.id <> ${id}::uuid
+        order by r.rank collate "C" desc
+        limit 1
+      `)
+      lastRank = result.rows[0]?.rank
+    } else {
+      const [last] = await executor
+        .select({ rank: issue.rank })
+        .from(issue)
+        .where(and(eq(issue.parentId, targetParentId), eq(issue.projectId, current.projectId), ne(issue.id, id)))
+        .orderBy(sql`${rankOrder} desc`)
+        .limit(1)
+      lastRank = last?.rank
+    }
+    if (lastRank === undefined) return plan(currentRank)
+    placeAfter = lastRank
   }
 
-  if (placeAfter) {
-    const next = await neighbourRank(executor, placeAfter.rank, 'next', id)
-    return { parentId: targetParentId, rank: rankBetween(placeAfter.rank, next) }
+  if (placeAfter !== null) {
+    const next = await neighbourRank(executor, placeAfter, 'next', currentRank)
+    return plan(rankBetween(placeAfter, next))
   }
-  // beforeId: sibling is set here.
-  const before = sibling as KeyedIssueRow
-  const previous = await neighbourRank(executor, before.rank, 'previous', id)
-  return { parentId: targetParentId, rank: rankBetween(previous, before.rank) }
+  // beforeId: the sibling's rank is set here.
+  const before = siblingRank as string
+  const previous = await neighbourRank(executor, before, 'previous', currentRank)
+  return plan(rankBetween(previous, before))
 }
 
 // ---------------------------------------------------------------------------------------

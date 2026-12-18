@@ -209,7 +209,7 @@ describe('migrations 0007 to 0009 (projects)', () => {
   const tags = journal.entries.map((e) => e.tag)
 
   it('the journal lists 0007 (generated), 0008_seed_default_project and 0009 in order', () => {
-    expect(tags).toHaveLength(10)
+    expect(tags.length).toBeGreaterThanOrEqual(10)
     expect(tags[7]).toMatch(/^0007_/)
     expect(tags[8]).toBe('0008_seed_default_project')
     expect(tags[9]).toMatch(/^0009_/)
@@ -269,7 +269,8 @@ describe('migrations 0007 to 0009 (projects)', () => {
 
   it('E3: number and project_id are NOT NULL, number has no identity, numbers are unique per project', async () => {
     const c = await reset()
-    await applyRange(c, 0, journal.entries.length)
+    // Only up to 0009: these inserts have no section, which migration 0012 would refuse.
+    await applyRange(c, 0, 10)
 
     const columns = (
       await c.query(
@@ -315,5 +316,108 @@ describe('migrations 0007 to 0009 (projects)', () => {
     await applyRange(c, 0, journal.entries.length)
     const row = (await c.query(`SELECT name, key, icon, color FROM project`)).rows
     expect(row).toEqual([{ ...DEFAULT_PROJECT }])
+  }, 60_000)
+})
+
+describe('migrations 0010 to 0012 (sections and multi-homing)', () => {
+  const tags = journal.entries.map((e) => e.tag)
+
+  it('the journal lists 0010 (generated), 0011_seed_sections and 0012 (generated) in order', () => {
+    expect(tags.length).toBeGreaterThanOrEqual(13)
+    expect(tags[10]).toMatch(/^0010_/)
+    expect(tags[11]).toBe('0011_seed_sections')
+    expect(tags[12]).toMatch(/^0012_/)
+  })
+
+  const issueCols = `id, project_id, number, title, description, status, type_id, parent_id, rank, priority, reporter_id, assignee_id, start_date, due_date, estimate, created_by, created_at, updated_at`
+
+  it('E1: each project (one archived) gets one "Untitled section" at 0; root items get their own project\'s section, children null; nothing else changes', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 10)
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const ops = (
+      await c.query(`INSERT INTO project (name, key, icon, color, archived_at) VALUES ('Operations','OPS','folder','#4f46e5', now()) RETURNING id`)
+    ).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    const insert = async (project: string, number: number, title: string, rank: string, parent: string | null) =>
+      (
+        await c.query(
+          `INSERT INTO issue (project_id, number, title, type_id, rank, parent_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,'2025-01-01T10:00:00Z','2025-01-02T10:00:00Z') RETURNING id`,
+          [project, number, title, typeId, rank, parent],
+        )
+      ).rows[0].id as string
+    const b1 = await insert(brk, 1, 'B root', 'a0', null)
+    const b2 = await insert(brk, 2, 'B child', 'a1', b1)
+    const b3 = await insert(brk, 3, 'B grandchild', 'a2', b2)
+    const o1 = await insert(ops, 1, 'O root', 'a3', null)
+    const o2 = await insert(ops, 2, 'O child', 'a4', o1)
+    const before = (await c.query(`SELECT ${issueCols} FROM issue ORDER BY title`)).rows
+
+    await applyRange(c, 10, journal.entries.length)
+
+    expect((await c.query(`SELECT ${issueCols} FROM issue ORDER BY title`)).rows).toEqual(before)
+    const sections = (await c.query(`SELECT id, project_id, name, position FROM project_section ORDER BY project_id`)).rows
+    expect(sections).toHaveLength(2)
+    expect(sections.map((s) => s.name)).toEqual(['Untitled section', 'Untitled section'])
+    expect(sections.map((s) => s.position)).toEqual([0, 0])
+    const sectionOf = (project: string) => sections.find((s) => s.project_id === project)!.id as string
+    const rows = (await c.query(`SELECT id, section_id FROM issue`)).rows
+    const sec = (id: string) => rows.find((r) => r.id === id)!.section_id
+    expect(sec(b1)).toBe(sectionOf(brk))
+    expect(sec(o1)).toBe(sectionOf(ops))
+    expect(sec(b2)).toBeNull()
+    expect(sec(b3)).toBeNull()
+    expect(sec(o2)).toBeNull()
+    expect(
+      (await c.query(`SELECT count(*)::int AS n FROM project WHERE archived_at IS NOT NULL`)).rows[0].n,
+    ).toBe(1)
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue_project`)).rows[0].n).toBe(0)
+  }, 60_000)
+
+  it('E2: no issues, BRK still gets its section', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    const rows = (
+      await c.query(`SELECT s.name, s.position, p.key FROM project_section s JOIN project p ON p.id = s.project_id`)
+    ).rows
+    expect(rows).toEqual([{ name: 'Untitled section', position: 0, key: 'BRK' }])
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue`)).rows[0].n).toBe(0)
+  }, 60_000)
+
+  it('E3: the database refuses a root item without a section, a child with one, a section in use being deleted, and the same item added to a project twice', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const sectionId = (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [brk])).rows[0].id as string
+    const ops = (
+      await c.query(`INSERT INTO project (name, key, icon, color) VALUES ('Operations','OPS','folder','#4f46e5') RETURNING id`)
+    ).rows[0].id as string
+    const opsSection = (
+      await c.query(`INSERT INTO project_section (project_id, name, position) VALUES ($1,'Main',0) RETURNING id`, [ops])
+    ).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    const insert = (number: number, rank: string, parent: string | null, section: string | null) =>
+      c.query(
+        `INSERT INTO issue (project_id, number, title, type_id, rank, parent_id, section_id) VALUES ($1,$2,'T',$3,$4,$5,$6) RETURNING id`,
+        [brk, number, typeId, rank, parent, section],
+      )
+
+    await expect(insert(1, 'a0', null, null)).rejects.toThrow(/issue_section_root_chk/)
+    const root = (await insert(1, 'a0', null, sectionId)).rows[0].id as string
+    await expect(insert(2, 'a1', root, sectionId)).rejects.toThrow(/issue_section_root_chk/)
+    expect((await insert(2, 'a1', root, null)).rowCount).toBe(1)
+
+    await expect(c.query(`DELETE FROM project_section WHERE id = $1`, [sectionId])).rejects.toThrow(/foreign key/)
+
+    await c.query(`INSERT INTO issue_project (issue_id, project_id, section_id, rank) VALUES ($1,$2,$3,'b0')`, [root, ops, opsSection])
+    await expect(
+      c.query(`INSERT INTO issue_project (issue_id, project_id, section_id, rank) VALUES ($1,$2,$3,'b1')`, [root, ops, opsSection]),
+    ).rejects.toThrow(/issue_project_issue_id_project_id_pk/)
+    await expect(c.query(`DELETE FROM project_section WHERE id = $1`, [opsSection])).rejects.toThrow(/foreign key/)
+    // A rank used by another extra row is refused too.
+    const other = (await insert(3, 'a2', null, sectionId)).rows[0].id as string
+    await expect(
+      c.query(`INSERT INTO issue_project (issue_id, project_id, section_id, rank) VALUES ($1,$2,$3,'b0')`, [other, ops, opsSection]),
+    ).rejects.toThrow(/issue_project_rank_unique_idx/)
   }, 60_000)
 })

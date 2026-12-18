@@ -14,15 +14,28 @@ import {
   type IssueRollup,
   type IssueUpdate,
 } from '../../../shared/issue.ts'
+import type { Project } from '../../../shared/project.ts'
 import type { UserSummary } from '../../../shared/user.ts'
 import ChildIssues from './ChildIssues'
 import DescriptionSection from './DescriptionSection'
 import EditableText from './EditableText'
 import { DateInput, LabelsInput, OptionSelect, ParentPicker, TypeSelect, UserPicker } from './fields'
 import IssueBreadcrumb from './IssueBreadcrumb'
+import IssueProjects from './IssueProjects'
 import { ancestorsOf, dateOrderError, parentOptions, parseEstimate } from './issueForm'
 import PriorityIcon from './PriorityIcon'
 import './IssueDetailsPanel.scss'
+
+/** What the panel needs to show and change the projects an issue is in. */
+export interface IssuePlacementProps {
+  /** Every project, archived ones included. */
+  projects: Project[]
+  /** The project whose board is open. */
+  currentProject: Project
+  onAdd: (id: string, projectId: string) => Promise<unknown>
+  onRemove: (id: string, projectId: string) => Promise<unknown>
+  onSetSection: (id: string, projectId: string, sectionId: string) => Promise<unknown>
+}
 
 interface IssueDetailsPanelProps {
   open: boolean
@@ -42,8 +55,10 @@ interface IssueDetailsPanelProps {
   onAddChild: (parentId: string) => void
   /** Opens the "Move to another project" dialog. */
   onMoveToProject?: (id: string) => void
-  /** Disables every control (the issue's project is archived). */
+  /** Disables every control (the open project is archived). */
   readOnly?: boolean
+  /** Shows the Projects section. Without it the panel behaves as if issues were in one project only. */
+  placement?: IssuePlacementProps
 }
 
 const formatDate = (iso: string) =>
@@ -71,7 +86,8 @@ export default function IssueDetailsPanel({
   onOpenIssue,
   onAddChild,
   onMoveToProject,
-  readOnly = false,
+  readOnly: openProjectReadOnly = false,
+  placement,
 }: IssueDetailsPanelProps) {
   const [saving, setSaving] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -84,7 +100,7 @@ export default function IssueDetailsPanel({
 
   const ancestors = useMemo(() => (issue ? ancestorsOf(issues, issue.id) : []), [issues, issue])
   const parentChoices = useMemo(
-    () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId) : []),
+    () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId, issue.projectId) : []),
     [issues, hierarchy, issue],
   )
 
@@ -124,6 +140,13 @@ export default function IssueDetailsPanel({
     saveQuietly(field, { [field]: value })
   }
 
+  // An item listed here from another project is edited here too, unless its home project is archived.
+  const homeProject = issue && placement ? placement.projects.find((p) => p.id === issue.projectId) : undefined
+  const homeArchived = homeProject?.archivedAt != null
+  const readOnly = openProjectReadOnly || homeArchived
+  // The right parent choices aren't loaded for an item whose home is another project.
+  const foreign = !!issue && !!placement && issue.projectId !== placement.currentProject.id
+
   const peopleReady = users !== null
   const userList = users ?? []
   const topLevel = issue && hierarchy ? typesOnLevelAbove(hierarchy, issue.typeId).length === 0 : false
@@ -157,6 +180,12 @@ export default function IssueDetailsPanel({
             }}
           />
 
+          {homeArchived && homeProject && !openProjectReadOnly && (
+            <p className="issue-details__muted" role="status">
+              {homeProject.name} is archived, so this item can&apos;t be edited.
+            </p>
+          )}
+
           <dl className="issue-details__fields">
             {hierarchy &&
               field(
@@ -189,13 +218,20 @@ export default function IssueDetailsPanel({
               topLevel ? (
                 <p className="issue-details__muted">Top-level issues have no parent.</p>
               ) : (
-                <ParentPicker
-                  id="issue-details-parent"
-                  options={parentChoices}
-                  value={issue.parentId}
-                  onChange={(parentId) => saveQuietly('parentId', { parentId })}
-                  disabled={readOnly || saving.parentId || !hierarchy}
-                />
+                <>
+                  <ParentPicker
+                    id="issue-details-parent"
+                    options={parentChoices}
+                    value={issue.parentId}
+                    onChange={(parentId) => saveQuietly('parentId', { parentId })}
+                    disabled={readOnly || foreign || saving.parentId || !hierarchy}
+                  />
+                  {foreign && homeProject && (
+                    <p className="issue-details__muted">
+                      Open {issue.key} in {homeProject.name} to change its parent.
+                    </p>
+                  )}
+                </>
               ),
               'issue-details-parent',
             )}
@@ -323,6 +359,20 @@ export default function IssueDetailsPanel({
               await save('description', changes, false)
             }}
           />
+
+          {placement && (
+            <IssueProjects
+              issue={issue}
+              issues={issues}
+              projects={placement.projects}
+              currentProject={placement.currentProject}
+              readOnly={openProjectReadOnly}
+              onAdd={(projectId) => placement.onAdd(issue.id, projectId)}
+              onRemove={(projectId) => placement.onRemove(issue.id, projectId)}
+              onSetSection={(projectId, sectionId) => placement.onSetSection(issue.id, projectId, sectionId)}
+              onOpenIssue={onOpenIssue}
+            />
+          )}
 
           <ChildIssues
             issue={issue}

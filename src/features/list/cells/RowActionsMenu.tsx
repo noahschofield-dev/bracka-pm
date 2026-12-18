@@ -51,8 +51,14 @@ function IssueActions({ row, store }: IssueCellProps) {
   items.push({
     id: 'move-to',
     label: 'Move to…',
-    disabled: topLevel || !hierarchyLoaded || moving,
-    title: topLevel ? 'Top-level issues have no parent' : hierarchyLoaded ? undefined : "Issue types couldn't be loaded",
+    disabled: row.foreign || topLevel || !hierarchyLoaded || moving,
+    title: row.foreign
+      ? 'Open it in its own project to change its parent'
+      : topLevel
+        ? 'Top-level issues have no parent'
+        : hierarchyLoaded
+          ? undefined
+          : "Issue types couldn't be loaded",
     onSelect: () => actions.openMoveTo(row.id),
   })
   items.push({

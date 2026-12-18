@@ -71,6 +71,27 @@
       "when": 1797623891310,
       "tag": "0009_steady_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797630559515,
+      "tag": "0010_organic_unicorn",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797630566144,
+      "tag": "0011_seed_sections",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797630567635,
+      "tag": "0012_thin_madripoor",
+      "breakpoints": true
     }
   ]
 }

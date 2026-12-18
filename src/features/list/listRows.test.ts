@@ -25,6 +25,7 @@ const mk = (title: string, o: Partial<Issue> = {}) => {
 const none = new Set<string>()
 function build(issues: Issue[], o: Partial<BuildListRowsInput> = {}) {
   return buildListRows({
+    projectId: 'p-brk',
     issues,
     hierarchy,
     users,
@@ -383,14 +384,37 @@ describe('rowsChanged, siblingNeighbours, visibleMatchIds', () => {
     const rollups = computeRollups(issues)
     const start = performance.now()
     const { rows } = buildListRows({
-      issues, hierarchy, users, rollups, query: q({ q: 'login', sort: 'dueDate' }), currentUserId: ada.id,
+      projectId: 'p-brk', issues, hierarchy, users, rollups, query: q({ q: 'login', sort: 'dueDate' }), currentUserId: ada.id,
       today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none,
     })
     const elapsed = performance.now() - start
     expect(rows.length).toBeGreaterThan(2500)
     expect(elapsed).toBeLessThan(1000)
     const start2 = performance.now()
-    buildListRows({ issues, hierarchy, users, rollups, query: EMPTY_LIST_QUERY, currentUserId: null, today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none })
+    buildListRows({ projectId: 'p-brk', issues, hierarchy, users, rollups, query: EMPTY_LIST_QUERY, currentUserId: null, today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none })
     expect(performance.now() - start2).toBeLessThan(1000)
+  })
+})
+
+describe('buildListRows: items from other projects', () => {
+  it('E25: root rows are ordered by their rank in the open project, and foreign rows are flagged', () => {
+    const home1 = mk('Home 1', { rank: 'a1' })
+    const home2 = mk('Home 2', { rank: 'a3' })
+    const extra = mk('Extra', {
+      projectId: 'p-ops',
+      key: 'OPS-1',
+      sectionId: 's-ops-1',
+      rank: 'a0',
+      extraProjects: [{ projectId: 'p-brk', sectionId: 's-brk-1', rank: 'a2' }],
+    })
+    const { rows } = build([home1, home2, extra])
+    const issueRows = rows.filter((r): r is ListIssueRow => r.kind === 'issue')
+    expect(issueRows.map((r) => r.id)).toEqual([home1.id, extra.id, home2.id])
+    expect(issueRows.map((r) => r.foreign)).toEqual([false, true, false])
+  })
+
+  it('E32: a root item in its own project is not foreign', () => {
+    const a = mk('A')
+    expect((build([a]).rows[0] as ListIssueRow).foreign).toBe(false)
   })
 })

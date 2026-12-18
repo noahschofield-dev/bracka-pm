@@ -16,13 +16,13 @@ describe('parentOptions', () => {
   const epicB = makeIssue({ id: 'eb', number: 7, typeId: 't-epic' })
   const story = makeIssue({ id: 's', number: 3, typeId: 't-story' })
   it('lists issues on the level above, newest first', () => {
-    expect(parentOptions([epicA, story, epicB], hierarchy, 't-story').map((o) => o.id)).toEqual(['eb', 'ea'])
+    expect(parentOptions([epicA, story, epicB], hierarchy, 't-story', 'p-brk').map((o) => o.id)).toEqual(['eb', 'ea'])
   })
   it('lists the Standard level for a Sub-task', () => {
-    expect(parentOptions([epicA, story], hierarchy, 't-sub').map((o) => o.id)).toEqual(['s'])
+    expect(parentOptions([epicA, story], hierarchy, 't-sub', 'p-brk').map((o) => o.id)).toEqual(['s'])
   })
   it('is empty for a top-level type', () => {
-    expect(parentOptions([epicA, story], hierarchy, 't-epic')).toEqual([])
+    expect(parentOptions([epicA, story], hierarchy, 't-epic', 'p-brk')).toEqual([])
   })
 })
 
@@ -98,4 +98,13 @@ describe('ancestorsOf and childrenOf', () => {
 describe('isBlankHtml', () => {
   it.each(['', '<p><br></p>', '<p>&nbsp;</p>', '  '])('%j is blank', (h) => expect(isBlankHtml(h)).toBe(true))
   it.each(['<p>x</p>', '<hr>'])('%j is not blank', (h) => expect(isBlankHtml(h)).toBe(false))
+})
+
+describe('parentOptions: other projects\' items', () => {
+  it('E39: only issues whose home is the project are offered', () => {
+    const own = makeIssue({ id: 'own', typeId: 't-epic', number: 1 })
+    const foreign = makeIssue({ id: 'foreign', typeId: 't-epic', number: 2, projectId: 'p-ops', key: 'OPS-2' })
+    expect(parentOptions([own, foreign], hierarchy, 't-story', 'p-brk').map((o) => o.id)).toEqual(['own'])
+    expect(parentOptions([own, foreign], hierarchy, 't-story', 'p-ops').map((o) => o.id)).toEqual(['foreign'])
+  })
 })
