@@ -1,0 +1,31 @@
+@use '../../styles/tokens' as *;
+
+// One row under the header: the page, then (when open) a docked side panel.
+.frame {
+  display: flex;
+  margin: 0 $layout-gutter;
+  height: calc(100dvh - #{$header-height} - #{$layout-gutter});
+  transition: margin-left 0.3s ease-in-out;
+}
+
+// Leaves room for the side navigation when it is open.
+.shifted {
+  margin-left: calc(#{$sidenav-width} + 8px);
+}
+
+.main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0; // lets the page shrink when a panel opens
+  padding: $space-2 $space-3;
+  overflow-y: auto;
+  background: $color-bg;
+  border-radius: $radius-lg;
+}
+
+.panelSlot {
+  display: flex;
+  flex: none;
+}

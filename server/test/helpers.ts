@@ -1,0 +1,60 @@
+// Helpers for API tests. They run against the _test database (see test-database.ts).
+//
+//   beforeEach(resetDatabase)
+//   afterAll(closeDatabase)
+//   const { cookie } = await signUp()
+//   const res = await api('/api/issues', { cookie })
+import { sql } from 'drizzle-orm'
+import { app } from '../app.ts'
+import { auth } from '../auth.ts'
+import { db, pool } from '../db/index.ts'
+import { assertTestDatabaseName } from './test-database.ts'
+
+/** Empties every table in the public schema. Refuses to run on any database not named *_test. */
+export async function resetDatabase(): Promise<void> {
+  const current = await db.execute<{ name: string }>(sql`select current_database() as name`)
+  assertTestDatabaseName(current.rows[0].name)
+  const tables = await db.execute<{ tablename: string }>(
+    sql`select tablename from pg_tables where schemaname = 'public'`,
+  )
+  if (tables.rows.length === 0) return
+  const list = tables.rows.map((t) => `"public"."${t.tablename.replace(/"/g, '""')}"`).join(', ')
+  await db.execute(sql.raw(`TRUNCATE ${list} RESTART IDENTITY CASCADE`))
+}
+
+/** Closes this test file's database pool. Call it in afterAll. */
+export async function closeDatabase(): Promise<void> {
+  await pool.end()
+}
+
+let userCount = 0
+
+/** Registers a fresh synthetic user and returns a Cookie header for their session. */
+export async function signUp(name = 'Test User'): Promise<{ email: string; cookie: string }> {
+  userCount += 1
+  const email = `test-user-${userCount}-${Date.now()}@example.com`
+  const res = await auth.api.signUpEmail({
+    body: { email, password: 'correct-horse-battery-staple', name },
+    asResponse: true,
+  })
+  if (!res.ok) throw new Error(`Test sign-up failed with status ${res.status}`)
+  const cookie = res.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ')
+  return { email, cookie }
+}
+
+/** Reads a JSON response body as `T` (tests only: no runtime validation). */
+export async function body<T>(res: Response): Promise<T> {
+  return (await res.json()) as T
+}
+
+/** Calls the API in-process. Pass `cookie` from signUp() to act as that user. */
+export function api(path: string, init: RequestInit & { cookie?: string } = {}): Promise<Response> {
+  const { cookie, ...rest } = init
+  const headers = new Headers(rest.headers)
+  if (cookie) headers.set('cookie', cookie)
+  if (rest.body !== undefined && !headers.has('content-type')) headers.set('content-type', 'application/json')
+  return Promise.resolve(app.request(path, { ...rest, headers }))
+}

@@ -1,0 +1,200 @@
+@use '../../styles/tokens' as *;
+
+// Overrides for Syncfusion's Kanban so it matches the rest of the app.
+// Everything is scoped under .kanban-board to beat the theme's specificity and avoid leaking.
+.kanban-board {
+  height: 100%;
+
+  .e-kanban {
+    border: 0;
+    background: transparent;
+    font-family: $font-family-base;
+    color: $color-text;
+
+    // ---- Column headers
+    .e-kanban-header,
+    .e-kanban-header .e-header-table,
+    .e-kanban-header .e-header-cells {
+      background: transparent;
+      border: 0;
+    }
+
+    .e-kanban-table {
+      border-collapse: separate;
+      border-spacing: $space-3 0;
+    }
+
+    .e-header-cells {
+      padding: 0 0 $space-3;
+
+      .e-header-wrap {
+        padding: $space-2 $space-3;
+        border-radius: $radius-md;
+        background: $color-surface;
+      }
+
+      .e-header-title {
+        display: flex;
+        align-items: baseline;
+        gap: $space-2;
+      }
+
+      .e-header-text {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: $color-ink;
+        text-transform: none;
+      }
+
+      .e-item-count {
+        font-size: 0.75rem;
+        color: $color-text-muted;
+      }
+    }
+
+    // ---- Columns
+    .e-kanban-content {
+      background: transparent;
+    }
+
+    // Let the columns stretch to the bottom of the board instead of ending after the last card.
+    display: flex;
+    flex-direction: column;
+
+    .e-kanban-content {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .e-kanban-content > div,
+    .e-kanban-table.e-content-table {
+      height: 100%;
+    }
+  }
+
+  // The theme styles cards with a long selector chain (…content-row .e-content-cells .e-card-wrapper .e-card),
+  // so ours repeats it to win without !important.
+  .e-kanban .e-kanban-content .e-content-row .e-content-cells {
+    padding: $space-2;
+    border: 0;
+    border-radius: $radius-md;
+    background: $color-surface !important;
+    vertical-align: top;
+
+    .e-card-wrapper {
+      padding: 0;
+    }
+
+    .e-card-wrapper .e-card {
+      margin: 0 0 $space-2;
+      padding: $space-3;
+      border: 1px solid $color-border;
+      border-radius: $radius-md;
+      background: $color-bg;
+      box-shadow: none;
+      cursor: grab;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+      &:hover {
+        border-color: $color-gray-300;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+      }
+
+      &.e-selection,
+      &:focus-visible {
+        border-color: $color-primary;
+        outline: none;
+        box-shadow: 0 0 0 1px $color-primary;
+        background: $color-bg;
+      }
+
+      &.e-kanban-dragged-card {
+        opacity: 0.5;
+      }
+    }
+
+    // Placeholders shown where the card was and where it will land.
+    .e-card-wrapper .e-target-dragged-clone,
+    .e-card-wrapper .e-target-dropped-clone {
+      margin: 0 0 $space-2;
+      border: 1px dashed $color-primary;
+      border-radius: $radius-md;
+      background: $color-primary-tint;
+      box-shadow: none;
+    }
+
+    // Outline of the column the card is hovering over.
+    .e-kanban-border {
+      border-color: $color-primary;
+    }
+  }
+}
+
+// The card being dragged is a clone appended to <body>, outside .kanban-board.
+body > .e-card.e-cloned-card,
+.e-kanban-content .e-card.e-cloned-card {
+  border: 1px solid $color-primary;
+  border-radius: $radius-md;
+  background: $color-bg;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+}
+
+// Column header contents (our template)
+.column-header {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+
+  &__title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: $color-ink;
+  }
+
+  &__count {
+    min-width: 1.25rem;
+    padding: 0 $space-2;
+    border-radius: 999px;
+    background: $color-gray-200;
+    color: $color-text-muted;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    text-align: center;
+  }
+}
+
+// Card contents (our template)
+.issue-card {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+  font-family: $font-family-base;
+  line-height: 1.4;
+
+  &__title {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: $color-ink;
+    overflow-wrap: anywhere;
+  }
+
+  &__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $space-2;
+    font-size: 0.6875rem;
+    color: $color-text-muted;
+  }
+
+  &__key {
+    font-weight: 600;
+    letter-spacing: 0.02rem;
+  }
+
+  &__assignee {
+    display: inline-flex;
+    align-items: center;
+    gap: $space-1;
+  }
+}

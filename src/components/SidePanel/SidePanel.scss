@@ -1,0 +1,87 @@
+@use '../../styles/tokens' as *;
+
+.side-panel {
+  box-sizing: border-box;
+  flex: none;
+  width: 0;
+  min-width: 0;
+  margin-left: 0;
+  overflow: hidden;
+  border-radius: $radius-lg;
+  background: $color-bg;
+  visibility: hidden;
+  transition: width 250ms ease, margin-left 250ms ease, visibility 0s linear 250ms;
+
+  &.is-open {
+    width: min(var(--side-panel-width, 600px), 60vw);
+    margin-left: $space-2;
+    border-width: 1px;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+
+  &__inner {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: var(--side-panel-width, 600px);
+    max-width: 100%;
+    height: 100%;
+    padding: $space-4;
+  }
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 $space-2 $space-2;
+    border-bottom: 2px solid $color-border;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
+
+  &__body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: $space-2;
+    min-height: 0;
+    padding: $space-2 $space-1;
+    overflow-y: auto;
+  }
+
+  &__footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: $space-2;
+    padding: $space-4 $space-2 0;
+    border-top: 2px solid $color-border;
+  }
+
+  &__close-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: $radius-md;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+
+    &:hover {
+      background: $color-gray-100;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $color-primary;
+      outline-offset: 2px;
+    }
+  }
+}

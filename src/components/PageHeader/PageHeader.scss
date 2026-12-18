@@ -1,0 +1,22 @@
+@use '../../styles/tokens' as *;
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-4;
+  margin: 0 0 $space-4;
+  padding: 0 0 $space-1 $space-1;
+  border-bottom: 2px solid $color-border;
+
+  &__title {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 600;
+  }
+
+  &__actions {
+    display: flex;
+    gap: $space-2;
+  }
+}

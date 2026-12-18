@@ -1,0 +1,7 @@
+@use '../../styles/tokens' as *;
+
+.create-issue-form {
+  display: flex;
+  flex-direction: column;
+  gap: $space-4;
+}

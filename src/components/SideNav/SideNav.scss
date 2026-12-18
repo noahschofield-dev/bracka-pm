@@ -1,0 +1,63 @@
+@use '../../styles/tokens' as *;
+
+.side-nav {
+  position: fixed;
+  top: $header-height;
+  left: 0;
+  z-index: 1;
+  width: $sidenav-width;
+  min-width: 48px;
+  padding: $space-2 0 $space-2 $space-2; // no right padding so rows can reach the edge
+  background: $color-surface;
+  color: $color-ink;
+  font-family: $font-family-nav;
+  transition: transform 0.3s ease-in-out, visibility 0.3s ease-in-out;
+
+  &--hidden {
+    transform: translateX(-100%);
+    visibility: hidden;
+  }
+
+  &__list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    margin: 0 $space-2 $space-2 0;
+    padding: $space-1 $space-2;
+    border-left: 4px solid transparent;
+    border-radius: $radius-md;
+    color: inherit;
+    text-decoration: none;
+    transition: background-color 0.2s ease-in-out;
+
+    &:hover,
+    &:focus-visible {
+      background: $color-hover;
+    }
+
+    &.active {
+      background: $color-hover;
+      border-left-color: $color-gray-300;
+      color: $color-primary;
+    }
+  }
+
+  &__icon {
+    display: grid;
+    place-items: center;
+    padding-right: $space-2;
+  }
+
+  &__title {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06rem;
+  }
+}

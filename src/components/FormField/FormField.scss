@@ -1,0 +1,44 @@
+@use '../../styles/tokens' as *;
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: $space-1;
+
+  &__label {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: $color-text-muted;
+  }
+
+  &__error {
+    margin: 0;
+    font-size: 0.75rem;
+    color: $color-error;
+  }
+}
+
+.form-control {
+  width: 100%;
+  padding: $space-2 $space-3;
+  border: 1px solid $color-gray-300;
+  border-radius: $radius-md;
+  background: $color-bg;
+  color: $color-text;
+  font: inherit;
+
+  &:focus-visible {
+    outline: 2px solid $color-primary;
+    outline-offset: 0;
+    border-color: transparent;
+  }
+
+  &::placeholder {
+    color: $color-gray-300;
+  }
+}
+
+textarea.form-control {
+  resize: vertical;
+  min-height: 6rem;
+}

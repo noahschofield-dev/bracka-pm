@@ -1,0 +1,51 @@
+@use '../../styles/tokens' as *;
+
+.issue-details {
+  padding: $space-2;
+
+  &__title {
+    margin: 0 0 $space-4;
+    font-size: 1.125rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  &__fields {
+    display: grid;
+    grid-template-columns: 6rem 1fr;
+    gap: $space-2 $space-3;
+    margin: 0 0 $space-4;
+    font-size: 0.875rem;
+
+    dt {
+      color: $color-text-muted;
+    }
+
+    dd {
+      margin: 0;
+    }
+  }
+
+  &__assignee {
+    display: flex;
+    align-items: center;
+    gap: $space-1;
+  }
+
+  &__label {
+    margin: 0 0 $space-1;
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  &__text {
+    margin: 0;
+    font-size: 0.875rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+
+    &.is-empty {
+      color: $color-text-muted;
+    }
+  }
+}

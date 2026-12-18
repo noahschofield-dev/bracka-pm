@@ -1,0 +1,23 @@
+# Local development database. Start with: npm run db:up
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: pm-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pm}
+      POSTGRES_DB: ${POSTGRES_DB:-pm}
+    ports:
+      # Host port 5433 (not 5432) so it won't clash with a Postgres already installed locally.
+      - '${POSTGRES_PORT:-5433}:5432'
+    volumes:
+      - pm_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-pm} -d ${POSTGRES_DB:-pm}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pm_pgdata:

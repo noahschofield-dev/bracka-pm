@@ -1,0 +1,23 @@
+import { Hono } from 'hono'
+import { auth } from './auth.ts'
+import { issuesRoutes } from './routes/issues.ts'
+
+/**
+ * The API as a Hono app, without starting a server. `server/index.ts` serves it;
+ * tests call it directly with `app.request(...)` (see server/test/helpers.ts).
+ */
+export const app = new Hono()
+
+// All Better Auth endpoints live under /api/auth/* (sign-up, sign-in, sign-out, get-session, ...).
+app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+
+app.route('/api/issues', issuesRoutes)
+
+app.get('/api/health', (c) => c.json({ ok: true }))
+
+// Example of a protected route. Use the same pattern for future API routes.
+app.get('/api/me', async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Unauthorized' }, 401)
+  return c.json({ user: session.user })
+})

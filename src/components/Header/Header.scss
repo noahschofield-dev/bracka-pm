@@ -1,0 +1,117 @@
+@use '../../styles/tokens' as *;
+
+.site-header {
+  position: relative; // z-index needs a positioned element
+  z-index: 50;
+  width: 100%;
+  height: $header-height;
+  min-height: $header-height;
+  background: $color-surface;
+
+  &__content {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    height: 100%;
+    padding: 0 $space-4;
+  }
+
+  &__menu-button {
+    display: grid;
+    place-items: center;
+    padding: $space-1;
+    border: 0;
+    color: $color-ink;
+    background: transparent;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      color: $color-primary;
+    }
+  }
+
+  &__brand {
+    display: flex;
+    align-items: center;
+    gap: $space-1;
+    padding-right: $space-3;
+    margin-right: $space-2;
+    border-right: 2px solid $color-border;
+    font-family: $font-family-brand;
+    color: $color-ink;
+
+    svg {
+      color: $color-primary;
+    }
+  }
+}
+
+.header-profile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-left: auto; // pushes it to the right edge
+
+  &__button {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 2px solid $color-gray-300;
+    border-radius: 50%;
+    color: $color-ink;
+    background: $color-bg;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      border-color: $color-primary;
+    }
+  }
+
+  &__menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 1001;
+    min-width: 200px;
+    padding: $space-2;
+    border: 1px solid $color-border;
+    border-radius: $radius-md;
+    background: $color-bg;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  }
+
+  &__email {
+    margin: 0 0 $space-2;
+    padding: $space-1 $space-2;
+    font-size: 0.75rem;
+    color: $color-text-muted;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__item {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    width: 100%;
+    padding: $space-2;
+    border: 0;
+    border-radius: $radius-sm;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      background: $color-gray-100;
+    }
+  }
+}

@@ -1,0 +1,58 @@
+// Design tokens. Import into any SCSS file with: @use '../styles/tokens' as *;
+// (adjust the relative path). Keep values here, not scattered in components.
+
+// Neutral palette
+$color-gray-50: #fafafa;
+$color-gray-100: #f4f7fa;
+$color-gray-200: #e2e8f0;
+$color-gray-300: #cbd5e1;
+$color-ink: #0f172a;
+
+// Base
+$color-text: $color-ink;
+$color-text-muted: #5f5f5f;
+$color-bg: #ffffff;
+$color-bg-page: $color-gray-50;
+$color-surface: $color-gray-100; // header, sidebar, page background
+$color-hover: $color-gray-200;
+$color-border: $color-gray-200;
+
+// Accent
+$color-primary: #4f46e5;
+$color-primary-hover: #4338ca;
+$color-primary-tint: #eef2ff;
+
+// Status
+$color-ok: #15803d;
+$color-ok-tint: #f0fdf4;
+$color-info: #0369a1;
+$color-info-tint: #f0f9ff;
+$color-warning: #b45309;
+$color-warning-tint: #fffbeb;
+$color-error: #b91c1c;
+$color-error-hover: #991b1b;
+$color-error-tint: #fef2f2;
+
+// Spacing
+$space-1: 0.25rem;
+$space-2: 0.5rem;
+$space-3: 0.75rem;
+$space-4: 1rem;
+$space-6: 1.5rem;
+$space-8: 2rem;
+
+// Typography (fonts are loaded in index.html)
+$font-family-base: 'Poppins', system-ui, sans-serif;
+$font-family-nav: 'Inter', system-ui, sans-serif;
+$font-family-brand: 'Zen Dots', 'Poppins', sans-serif;
+$font-size-base: 14px;
+
+// Shape
+$radius-sm: 4px;
+$radius-md: 8px;
+$radius-lg: 1rem;
+
+// App layout
+$header-height: 50px;
+$sidenav-width: 200px;
+$layout-gutter: 16px;
