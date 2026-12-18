@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isDateOnly, isOverdue, parseDateOnly, toDateOnly, todayDateOnly } from './dates.ts'
+import { endOfWeekDateOnly, isDateOnly, isOverdue, parseDateOnly, toDateOnly, todayDateOnly } from './dates.ts'
 
 describe('isDateOnly', () => {
   it('handles leap years', () => {
@@ -31,4 +31,19 @@ describe('E52: isOverdue', () => {
   it('not overdue when done', () => expect(isOverdue('2026-12-17', 'done', '2026-12-18')).toBe(false))
   it('not overdue on the due day', () => expect(isOverdue('2026-12-17', 'todo', '2026-12-17')).toBe(false))
   it('not overdue without a due date', () => expect(isOverdue(null, 'todo', '2026-12-18')).toBe(false))
+})
+
+describe('E28: endOfWeekDateOnly', () => {
+  it.each([
+    ['2026-12-14', '2026-12-20'], // Monday
+    ['2026-12-15', '2026-12-20'],
+    ['2026-12-16', '2026-12-20'], // Wednesday
+    ['2026-12-17', '2026-12-20'],
+    ['2026-12-18', '2026-12-20'],
+    ['2026-12-19', '2026-12-20'], // Saturday
+    ['2026-12-20', '2026-12-20'], // Sunday returns itself
+    ['2026-12-21', '2026-12-27'], // next Monday
+    ['2026-12-31', '2027-01-03'], // across the year boundary
+    ['2026-03-30', '2026-04-05'], // across a month boundary
+  ])('%s -> %s', (today, end) => expect(endOfWeekDateOnly(today)).toBe(end))
 })

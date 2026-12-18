@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Issue, IssueStatus, IssueUpdate } from '../../../shared/issue.ts'
-import { listIssues, updateIssue as saveIssue } from './api'
+import type { BulkIssueUpdate, Issue, IssueStatus, IssueUpdate, MoveIssueBody } from '../../../shared/issue.ts'
+import { bulkUpdateIssues, listIssues, moveIssue as saveMove, updateIssue as saveIssue } from './api'
 
 /** The issue fields an update touches (the description pair is stored in two fields). */
 function appliedFields(changes: IssueUpdate): Partial<Issue> {
@@ -68,6 +68,32 @@ export function useIssues() {
     [],
   )
 
+  /** Swaps in the server's copy of each issue (matched by id). */
+  const replaceIssues = useCallback((saved: Issue[]) => {
+    const byId = new Map(saved.map((issue) => [issue.id, issue]))
+    setIssues((current) => current.map((issue) => byId.get(issue.id) ?? issue))
+  }, [])
+
+  /** Not optimistic: the server works out the rank. On failure the state is unchanged and the error is rethrown. */
+  const moveIssue = useCallback(
+    async (id: string, body: MoveIssueBody): Promise<Issue> => {
+      const saved = await saveMove(id, body)
+      replaceIssues([saved])
+      return saved
+    },
+    [replaceIssues],
+  )
+
+  /** All or nothing on the server. On failure the state is unchanged and the error is rethrown. */
+  const bulkUpdate = useCallback(
+    async (input: BulkIssueUpdate): Promise<Issue[]> => {
+      const saved = await bulkUpdateIssues(input)
+      replaceIssues(saved)
+      return saved
+    },
+    [replaceIssues],
+  )
+
   const moveIssueStatus = useCallback(
     async (id: string, status: IssueStatus) => {
       // The board already shows the card in its new column; mirror that in state, then save.
@@ -82,5 +108,17 @@ export function useIssues() {
     [reload],
   )
 
-  return { issues, loading, error, setError, reload, addIssue, updateIssue, moveIssueStatus }
+  return {
+    issues,
+    loading,
+    error,
+    setError,
+    reload,
+    addIssue,
+    updateIssue,
+    moveIssueStatus,
+    moveIssue,
+    bulkUpdate,
+    replaceIssues,
+  }
 }

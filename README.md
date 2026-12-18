@@ -14,6 +14,7 @@ email/password authentication, and Postgres running in Docker.
 | Frontend | React 19, TypeScript, Vite, React Router, SCSS |
 | UI components | Syncfusion (Community License), Material 3 theme; own app shell components (see "UI components") |
 | Issue board | Syncfusion Kanban (`@syncfusion/ej2-react-kanban`), restyled to match the app |
+| Issue list | Syncfusion TreeGrid (`@syncfusion/ej2-react-treegrid`), restyled to match the app |
 | Pickers and dates | Syncfusion DropDownList, ComboBox, MultiSelect and DatePicker (`@syncfusion/ej2-react-dropdowns`, `@syncfusion/ej2-react-calendars`) |
 | Rich text | Syncfusion RichTextEditor (`@syncfusion/ej2-react-richtexteditor`), lazy-loaded |
 | HTML sanitizing | `sanitize-html` (server only) |
@@ -99,11 +100,11 @@ volume, so otherwise the app fails with `password authentication failed for user
 │   ├── index.ts              Starts the HTTP server for app.ts
 │   ├── test/                 Test database setup and API test helpers
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
-│   ├── routes/issues.ts      Issues API (list, create, update, move, children, ancestors)
+│   ├── routes/issues.ts      Issues API (list, create, update, bulk update, move, children, ancestors)
 │   ├── routes/hierarchy.ts   Issue hierarchy API (levels and issue types)
 │   ├── routes/users.ts       GET /api/users (id, name, email for the assignee and reporter pickers)
 │   ├── routes/labels.ts      GET /api/labels (every label used so far)
-│   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels)
+│   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels, bulk label helpers)
 │   ├── hierarchy/            rules.ts (the one place hierarchy rules live), queries.ts (roll-ups, ancestors), defaults.ts (default hierarchy)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
@@ -123,8 +124,9 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── auth/ProtectedRoute.tsx   Redirects to /login when signed out
     ├── hooks/useModalFocus.ts    Focus handling for Modal and SidePanel
     ├── hooks/useKeyboardShortcut.ts   Single-key shortcuts that ignore typing in fields (the C shortcut)
-    ├── features/issues/      api.ts, useIssues (state, optimistic updates), CreateIssueModal, IssueDetailsPanel, RichTextView, EditableText
-    ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported)
+    ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk), useIssueLookups (hierarchy, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, RichTextView, EditableText
+    ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported). `MultiOptionSelect` is the checkbox multi-select the List filters use
+    ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal, MoveIssueModal
     ├── features/users/       api.ts (GET /api/users)
     ├── features/hierarchy/   Issue hierarchy settings: HierarchyEditor, LevelModal, IssueTypeModal, ConflictAlert, IssueTypeIcon
     ├── components/
@@ -138,7 +140,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── FormField/        Label + error wrapper and the `.form-control` input style
     │   ├── UserAvatar/       Circle with a user's initials
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides and card template
-    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, IssueHierarchyPage
+    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, IssueHierarchyPage
     ├── test/setup.ts         Testing Library setup for frontend tests
     └── styles/               _tokens.scss (variables), global.scss (base styles)
 ```
@@ -270,6 +272,9 @@ tokens in `_tokens.scss`. Each has a plain `.scss` file next to it using BEM-sty
 - **FormField**: `<FormField label="Title" htmlFor="x" error={msg}><input id="x" className="form-control" /></FormField>`.
   Give inputs, textareas and selects the `form-control` class for the standard look.
 
+- **`.visually-hidden`** (`styles/global.scss`): a class for text that screen readers should read but
+  people shouldn't see (hidden labels, live-region messages).
+
 Icons come from `@phosphor-icons/react` (import names end in `Icon`, e.g. `HouseIcon`).
 
 ## Issues and the board
@@ -312,7 +317,8 @@ To do, In progress and Done. Issues live in Postgres; all signed-in users see th
   (`bracka.board.groupBy`). Dragging a card between lanes is disabled, so dragging never
   reassigns; dragging between columns inside a lane still changes status.
 - Not built yet: deleting issues, comments, reordering cards on the board (the order comes from
-  `rank`, but dragging only changes status), the List page, bulk edits and board filters.
+  `rank`, but dragging only changes status; reordering can be done in the List, see "List view")
+  and board filters.
   Double-clicking a card does nothing on purpose (Syncfusion's built-in edit dialog is disabled
   because it does not match the app). When two people edit the same field, the last write wins.
 
@@ -355,6 +361,7 @@ and it appears as a new column automatically.
 | `POST /api/issues` | `{ title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
 | `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid or a hierarchy rule refuses it |
 | `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`) | `{ issue }`. Re-parents and/or places the issue next to a sibling |
+| `POST /api/issues/bulk` | `{ ids (1 to 500), status?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
 | `GET /api/users` | none | `{ users: [{ id, name, email }] }` for every registered user, sorted by name. Only those three fields are returned. Registration is open, so any signed-in user can see every user's email; revisit this with organizations and roles |
 | `GET /api/labels` | none | `{ labels: string[] }`, every label used so far, sorted case-insensitively |
 | `GET /api/issues/:id/children` | none | `{ issues }`: direct children in rank order |
@@ -416,6 +423,100 @@ calls `refresh()` after the change. When it's off no `swimlaneSettings` is passe
 
 **Note:** issues are not yet scoped to a workspace (see the roadmap below).
 
+## List view
+
+The **List** page (`/list`, "LIST" in the side nav) shows every issue as an expandable tree: issues
+with no parent at the top, children under their parent, siblings in rank order. It loads everything
+with one `GET /api/issues` and keeps long lists smooth with row virtualization.
+
+**Using it**
+- **Columns.** Key, Type, Summary, Status, Assignee, Priority, Start, Due, Estimate and Progress are
+  shown by default. Labels, Created and Updated can be added. The **Columns** button shows and hides
+  columns (Summary can't be hidden), moves them left and right, and has **Reset columns**. You can
+  also drag a header to reorder and drag a header edge to resize. The layout is saved per user. The
+  checkbox column is always first and the Actions column always last.
+- **Expanding.** Click the arrow, or press ArrowRight / ArrowLeft on a Summary cell. Every parent
+  starts collapsed, and what you expand is remembered per user. **Expand all** and **Collapse all**
+  are in the toolbar (disabled while a search or filter is active).
+- **Progress** shows "3/8" and a bar for issues with children, and the estimate column adds the sum
+  of the children's estimates ("Σ 13"). Both are worked out in the browser with `computeRollups`, so
+  they change the moment you change a child.
+- **Inline editing.** Click (or press Enter or F2 on) a cell to edit Summary, Status, Assignee,
+  Priority, Start, Due, Estimate or Labels with the same pickers as the create dialog. The new value
+  shows at once and is saved with `PATCH /api/issues/:id`. If the server refuses it, the old value
+  comes back and a message says why. Escape cancels. Type, Parent and Description aren't edited here
+  (use drag and drop or "Move to…" for the parent, and the board's details panel for the rest).
+- **Moving issues.** Drag a row: the top third of another row puts it before that row, the bottom
+  third after it, and the middle makes it a child. Drops that would break the hierarchy rules (wrong
+  level, a parent under its own child) show a red "not allowed" marker while dragging and are refused
+  with a message when dropped, with no request sent. The server checks the same rules again. Dropping
+  onto an "Add issue" row makes the issue the last child of that parent. Moves aren't optimistic:
+  the row jumps once the server confirms. Each row's **Actions** menu (the "…" button) also has
+  **Add child issue**, **Move up**, **Move down** and **Move to…** (a dialog to pick a new parent, or
+  none), so moving works by keyboard. While a sort is active, dragging and Move up/down are off
+  ("Clear the sort to reorder"); Move to… still works.
+- **Quick add.** Every expanded parent that has children, and the end of the list, has an "Add issue"
+  row. Type a summary and press Enter: the issue is created (a child of that parent, with the first
+  type on the level below, or the default type at the top level) and a fresh row is ready for the
+  next one. Escape closes it. **Add child issue** in the Actions menu opens one under a parent that
+  has no children yet.
+- **Search, filters and sort.** Search matches the key (`BRK-12` or `12`) or the summary. Filter by
+  type, status, assignee ("Me" and "Unassigned" included), priority, label and due date ("Overdue" =
+  due before today and not Done; "Due this week" = today through Sunday, weeks run Monday to Sunday).
+  Values inside one filter are OR, different filters are AND. Matches are shown with all their
+  ancestors, which appear muted ("context"); children of a match are shown only if they match too.
+  While searching or filtering every shown parent is open. **Sort by** orders siblings only (children
+  never leave their parent), empty values always last, with a direction button. Search, filters and
+  sort are kept in the URL (`?q=login&status=todo&status=done&label=Front%20end&due=week&sort=dueDate&dir=desc`),
+  so a link reproduces the view.
+- **Edited rows stay put.** An issue you create, edit, move or bulk-edit stays visible even if it no
+  longer matches the filters, until you change the search, filters or sort.
+- **Bulk edit.** Tick the checkboxes (the header checkbox selects every shown matching row, up to
+  500), then **Edit issues**: change status, assignee (empty = unassign) or priority, and add or
+  remove labels, in one `POST /api/issues/bulk`. It is all or nothing, and at most 500 issues.
+
+**Keyboard.** Arrow keys move between cells (Syncfusion's grid navigation). ArrowRight / ArrowLeft on a
+Summary cell expand and collapse the row, and Ctrl+Shift+Down / Up do the same on the focused row.
+Enter or F2 on a cell activates it (opens the editor or the Actions menu, starts quick add, toggles
+the checkbox); Space toggles the checkbox; Escape closes an editor and returns to the grid. In the
+Actions menu, Up/Down (wrapping), Home/End move between items, Enter or Space picks one, Escape closes
+it and Tab leaves it.
+
+**Saved in your browser** (`localStorage`, per user id): `bracka.list.columns.<userId>` (column order,
+hidden columns, widths) and `bracka.list.expanded.<userId>` (the ids of expanded parents). If storage is
+unavailable they just aren't remembered.
+
+**How it's built** (`src/features/list/`, `src/pages/ListPage.tsx`)
+- `buildListRows` (`listRows.ts`) turns the issues, the query and the expanded and pinned ids into the
+  rows: matches plus their ancestors, sorting inside each sibling group, quick-add rows, and a parent
+  that sits in a cycle (bad data) shown as a root. `planDrop` (`listDrop.ts`) works out what a drop
+  means and mirrors rule D1 so refusals happen before any request; `POST /api/issues/:id/move` is
+  still the authority. Progress comes from `computeRollups`.
+- `ListTree.tsx` is the **only** file that imports the Syncfusion TreeGrid. It turns on row
+  virtualization with a fixed 40px row height, turns the grid's own sorting and filtering off (we do
+  both), and **always cancels the grid's own drop**: moves go through the API and the rows re-render
+  from state. A change of rows is compared with `rowsChanged`: a new shape (rows added, moved) rebuilds
+  the grid's data, while a plain edit is written into the row with `setRowData`, so scroll position and
+  expansion survive.
+- Syncfusion renders column templates itself and may not pass React context through or re-render them
+  when outer state changes, so the cells read shared state (selection, what's being edited, saves in
+  flight, quick add) from a small external store (`listStore.ts`, `useSyncExternalStore`) that the
+  templates capture once.
+- Cell editors listen for keys with **native** listeners (`cells/CellEditor.tsx`). React handles events at
+  the root, after the grid's own native listeners, so a React `onKeyDown` couldn't keep Enter, Escape
+  or the arrows from reaching the grid; a native listener on the editor stops them first.
+- Web tests can't run the TreeGrid in jsdom, so they replace `ListTree` with `src/test/fakeListTree.tsx`
+  (a plain table using the real cells). The real grid is checked by hand in a browser.
+
+**Gotchas**
+- Row virtualization needs every row to be the same height, and Syncfusion's built-in checkbox
+  selection doesn't work with it, which is why the checkbox column is our own. Long text is
+  ellipsized, never wrapped.
+- With virtualization, drag and drop only reaches rows that are on screen.
+- A changed column order or visibility re-mounts the grid (a new React `key`); a changed width doesn't.
+- There's no live sync: the Board and the List each load issues when they open, so an edit on one
+  shows on the other the next time it's opened.
+
 ## Issue hierarchy
 
 Every issue has a **type**. Types live on ordered **levels**, and an issue's parent must be on
@@ -466,8 +567,9 @@ order. Always compare ranks by plain code-unit order: SQL `COLLATE "C"` (the exp
 **Roll-ups.** `rollup` on an issue is `{ done, total, estimate }` across all descendants at every
 depth, or `null` for an issue with no children. `estimate` is the sum of the descendants' estimates
 (`null` when none of them has one). The issue's own status and estimate aren't counted.
-`shared/rollup.ts` (`computeRollups`) applies the same rule on the client; the details panel uses it
-so progress updates the moment something changes. The API's `rollup` stays authoritative.
+`shared/rollup.ts` (`computeRollups`) applies the same rule on the client; the details panel and the
+List's Progress and estimate-sum columns use it so progress updates the moment something changes.
+The API's `rollup` stays authoritative.
 
 **Concurrency.** Every hierarchy edit, issue create, type/parent change and move runs in one
 transaction that first takes a Postgres advisory lock (`withHierarchyLock`), so checks and writes
@@ -514,7 +616,8 @@ Google Fonts by the `<link>` tags in `index.html`.
 - The license key is registered in `src/main.tsx` before anything renders.
 - Installed: `@syncfusion/ej2-base`, the Material 3 theme, the Kanban (`@syncfusion/ej2-react-kanban`),
   `@syncfusion/ej2-react-dropdowns` (DropDownList, ComboBox, MultiSelect),
-  `@syncfusion/ej2-react-calendars` (DatePicker) and `@syncfusion/ej2-react-richtexteditor`.
+  `@syncfusion/ej2-react-calendars` (DatePicker), `@syncfusion/ej2-react-richtexteditor` and
+  `@syncfusion/ej2-react-treegrid` (the List page's TreeGrid).
   Add other component packages as you need them. **Keep new Syncfusion packages on the 35.2 line
   (`~35.2.x`)** so `ej2-base` isn't installed twice (`npm ls @syncfusion/ej2-base` should show one version).
 - The pickers and the rich text editor are only imported inside `src/features/issues/fields/`.
@@ -522,6 +625,8 @@ Google Fonts by the `<link>` tags in `index.html`.
   `rich-text-editor`) and sets `cssClass="issue-field"`; `fields.scss` restyles them under that class
   so they match `.form-control`. The editor is lazy-loaded (`lazy(() => import(...))`), so it is a
   separate chunk that loads when a description is first opened.
+- The TreeGrid is only imported in `src/features/list/ListTree.tsx`, which imports `styles/treegrid/index.css`.
+  Our overrides are in `ListTree.scss` under `.list-tree`, using tokens only.
 - Use the same theme for every component and import its CSS per component from
   `@syncfusion/ej2-material3-theme`, e.g. `import '@syncfusion/ej2-material3-theme/styles/kanban/index.css'`.
 - Without a license key (for example in a fresh checkout), Syncfusion shows a trial banner at
@@ -561,7 +666,8 @@ applies the migrations to a scratch `*_migration_test` database to check data su
 
 **Syncfusion in web tests.** jsdom can't run the Syncfusion pickers or the editor, so web tests
 mock `src/features/issues/fields` with the native-input fakes in `src/test/fakeFields.tsx`.
-The real wrappers are checked by hand in a browser.
+The real wrappers are checked by hand in a browser. The List page's tests also replace `ListTree`
+(the only TreeGrid importer) with `src/test/fakeListTree.tsx`.
 
 `server/app.ts` holds the Hono app (`server/index.ts` only starts the server), so tests call
 it with `app.request()` and no port is opened. See `server/routes/issues.test.ts` and
@@ -620,6 +726,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Issue hierarchy (phase 3): List view.** Added the List page (`/list`, LIST in the side nav), built on the Syncfusion TreeGrid: the whole hierarchy as an expandable tree (expansion remembered per user), inline editing of summary, status, assignee, priority, dates, estimate and labels, drag and drop plus Move up/down and Move to… to reorder and re-parent (D1 checked in the UI and on the server), quick-add rows, search that keeps ancestors in view, filters and sorting kept in the URL, configurable columns saved per user, multi-select bulk edit through the new transactional `POST /api/issues/bulk` (at most 500 issues), and virtual scrolling for large lists. New dependency: `@syncfusion/ej2-react-treegrid`. No migration. Run `npm install`.
 - **Issue hierarchy (phase 2): Jira-style create and edit.** Added assignee, reporter, priority, start and due dates, labels (new tables `label` and `issue_label`), estimate, and rich-text descriptions sanitized on the server (`description_format`). Migrations `0005` and `0006` (`0006` sets the reporter of existing issues to their creator). Added `GET /api/users` and `GET /api/labels`, the estimate sum in roll-ups, a rebuilt create dialog (Create another, the C shortcut, Ctrl/Cmd+Enter, a discard guard, Add child issue), an editable details panel with breadcrumb and child progress, and assignee, priority and due date on board cards with optional assignee swimlanes. New dependencies: `@syncfusion/ej2-react-dropdowns`, `@syncfusion/ej2-react-calendars`, `@syncfusion/ej2-react-richtexteditor`, `sanitize-html` (and `@types/sanitize-html`). Run `npm install` and `npm run db:migrate`.
 - **Issue hierarchy (phase 1):** added customizable hierarchy levels and issue types (tables `hierarchy_level`, `issue_type`), plus `type_id`, `parent_id` and `rank` on issues. Migrations `0002` to `0004` seed Epic > Standard > Sub-task and make every existing issue a Task. Added hierarchy rules enforced on the server, the `/api/hierarchy` API, issue move, children and ancestors endpoints, roll-up counts, an Issue hierarchy settings page (HIERARCHY in the side nav), and type icons and parent keys on board cards. No new dependencies. Run `npm run db:migrate`.
 - **Testing and the development pipeline:** added Vitest with Testing Library (dev dependencies
