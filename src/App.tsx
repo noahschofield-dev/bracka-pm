@@ -1,11 +1,14 @@
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import ProtectedRoute from './auth/ProtectedRoute'
 import Layout from './components/Layout/Layout'
+import LegacyProjectRedirect from './features/projects/LegacyProjectRedirect'
+import ProjectRoute from './features/projects/ProjectRoute'
 import HomePage from './pages/HomePage'
 import BoardPage from './pages/BoardPage'
 import IssueHierarchyPage from './pages/IssueHierarchyPage'
 import ListPage from './pages/ListPage'
 import LoginPage from './pages/LoginPage'
+import ProjectsPage from './pages/ProjectsPage'
 import RegisterPage from './pages/RegisterPage'
 
 export default function App() {
@@ -19,8 +22,16 @@ export default function App() {
           {/* Everything inside Layout gets the header and side navigation. */}
           <Route element={<Layout />}>
             <Route path="/" element={<HomePage />} />
-            <Route path="/boards" element={<BoardPage />} />
-            <Route path="/list" element={<ListPage />} />
+            <Route path="/projects" element={<ProjectsPage />} />
+            {/* The board and list live inside one project. */}
+            <Route path="/p/:projectKey" element={<ProjectRoute />}>
+              <Route index element={<Navigate to="board" replace />} />
+              <Route path="board" element={<BoardPage />} />
+              <Route path="list" element={<ListPage />} />
+            </Route>
+            {/* The old URLs go to the last-used project. */}
+            <Route path="/boards" element={<LegacyProjectRedirect page="board" />} />
+            <Route path="/list" element={<LegacyProjectRedirect page="list" />} />
             <Route path="/settings/issue-hierarchy" element={<IssueHierarchyPage />} />
             <Route path="*" element={<p>Page not found</p>} />
           </Route>

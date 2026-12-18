@@ -3,7 +3,7 @@ import type { Issue } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
-import { api, body, closeDatabase, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 
 beforeEach(resetDatabase)
 afterAll(closeDatabase)
@@ -12,6 +12,7 @@ describe('E19: GET /api/issues with 5,000 issues', () => {
   it('E19: returns all 5,000 in under 3 seconds with correct rollups', async () => {
     const { cookie } = await signUp()
     const ids = await defaultTypeIds()
+    const projectId = await defaultProjectId()
     const rows: (typeof issueTable.$inferInsert)[] = []
     let rank: string | null = null
     const next = () => (rank = rankBetween(rank, null))
@@ -19,7 +20,7 @@ describe('E19: GET /api/issues with 5,000 issues', () => {
     const stories: string[] = []
     const rowFor = (title: string, typeId: string, parentId: string | null) => {
       const id = crypto.randomUUID()
-      rows.push({ id, title, typeId, parentId, rank: next() })
+      rows.push({ id, projectId, number: rows.length + 1, title, typeId, parentId, rank: next() })
       return id
     }
     for (let i = 0; i < 500; i++) epics.push(rowFor(`Epic ${i}`, ids.Epic, null))
@@ -30,7 +31,7 @@ describe('E19: GET /api/issues with 5,000 issues', () => {
     for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(rows.slice(i, i + 500))
 
     const start = performance.now()
-    const res = await api('/api/issues', { cookie })
+    const res = await api(`/api/issues?projectId=${projectId}`, { cookie })
     const elapsed = performance.now() - start
     expect(res.status).toBe(200)
     const issues = (await body<{ issues: Issue[] }>(res)).issues

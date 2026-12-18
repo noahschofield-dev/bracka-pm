@@ -5,15 +5,12 @@ import Modal from '../../components/Modal/Modal'
 import { ApiError } from '../../lib/api'
 import {
   HIERARCHY_NAME_MAX,
-  ISSUE_TYPE_COLORS,
-  ISSUE_TYPE_ICON_LABELS,
-  ISSUE_TYPE_ICONS,
   type Hierarchy,
   type IssueType,
   type IssueTypeIconName,
 } from '../../../shared/hierarchy.ts'
 import { createType, updateType } from './api'
-import IssueTypeIcon from './IssueTypeIcon'
+import IconColorFields from './IconColorFields'
 import './IssueTypeModal.scss'
 
 interface IssueTypeModalProps {
@@ -121,46 +118,13 @@ export default function IssueTypeModal({ open, onClose, hierarchy, mode, onSaved
             ))}
           </select>
         </FormField>
-        <fieldset className="issue-type-form__group">
-          <legend>Icon</legend>
-          <div className="issue-type-form__options">
-            {ISSUE_TYPE_ICONS.map((value) => (
-              <label key={value} className="issue-type-form__option">
-                <input
-                  type="radio"
-                  name="issue-type-icon"
-                  value={value}
-                  checked={icon === value}
-                  aria-label={ISSUE_TYPE_ICON_LABELS[value]}
-                  onChange={() => setIcon(value)}
-                />
-                <span className="issue-type-form__swatch">
-                  <IssueTypeIcon icon={value} color={color} size={18} />
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset className="issue-type-form__group">
-          <legend>Color</legend>
-          <div className="issue-type-form__options">
-            {ISSUE_TYPE_COLORS.map((value) => (
-              <label key={value.value} className="issue-type-form__option">
-                <input
-                  type="radio"
-                  name="issue-type-color"
-                  value={value.value}
-                  checked={color === value.value}
-                  aria-label={value.name}
-                  onChange={() => setColor(value.value)}
-                />
-                <span className="issue-type-form__swatch">
-                  <span className="issue-type-form__color" style={{ background: value.value }} />
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <IconColorFields
+          name="issue-type"
+          icon={icon}
+          color={color}
+          onIconChange={setIcon}
+          onColorChange={setColor}
+        />
       </form>
     </Modal>
   )

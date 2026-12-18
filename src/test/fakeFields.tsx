@@ -4,7 +4,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Hierarchy } from '../../shared/hierarchy.ts'
 import type { UserSummary } from '../../shared/user.ts'
-import { issueKey } from '../../shared/issue.ts'
 import type { ParentOption } from '../features/issues/issueForm'
 
 interface Common {
@@ -51,7 +50,7 @@ export function ParentPicker({
       <option value="">None</option>
       {options.map((o) => (
         <option key={o.id} value={o.id}>
-          {issueKey(o.number)} {o.title}
+          {o.key} {o.title}
         </option>
       ))}
     </select>

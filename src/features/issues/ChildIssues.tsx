@@ -1,7 +1,7 @@
 import { PlusIcon } from '@phosphor-icons/react'
 import PageButton from '../../components/Buttons/PageButton'
 import { findType, typesOnLevelBelow, type Hierarchy } from '../../../shared/hierarchy.ts'
-import { ISSUE_STATUS_LABELS, issueKey, type Issue, type IssueRollup } from '../../../shared/issue.ts'
+import { ISSUE_STATUS_LABELS, type Issue, type IssueRollup } from '../../../shared/issue.ts'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
 import { childrenOf } from './issueForm'
 
@@ -12,12 +12,14 @@ interface ChildIssuesProps {
   rollup: IssueRollup | null
   onOpenIssue: (id: string) => void
   onAddChild: (parentId: string) => void
+  /** Hides "Add child issue" (an archived project is read-only). */
+  readOnly?: boolean
 }
 
 /** Direct children with roll-up progress, and the "Add child issue" button. */
-export default function ChildIssues({ issue, issues, hierarchy, rollup, onOpenIssue, onAddChild }: ChildIssuesProps) {
+export default function ChildIssues({ issue, issues, hierarchy, rollup, onOpenIssue, onAddChild, readOnly = false }: ChildIssuesProps) {
   const children = childrenOf(issues, issue.id)
-  const canAdd = hierarchy !== null && typesOnLevelBelow(hierarchy, issue.typeId).length > 0
+  const canAdd = !readOnly && hierarchy !== null && typesOnLevelBelow(hierarchy, issue.typeId).length > 0
   const progress = rollup ? `${rollup.done} of ${rollup.total} done` : null
 
   return (
@@ -53,7 +55,7 @@ export default function ChildIssues({ issue, issues, hierarchy, rollup, onOpenIs
               <li key={child.id} className="issue-children__row">
                 {type && <IssueTypeIcon icon={type.icon} color={type.color} label={type.name} />}
                 <button type="button" className="issue-children__key" onClick={() => onOpenIssue(child.id)}>
-                  {issueKey(child.number)}
+                  {child.key}
                 </button>
                 <span className="issue-children__title">{child.title}</span>
                 <span className="issue-children__status">{ISSUE_STATUS_LABELS[child.status]}</span>

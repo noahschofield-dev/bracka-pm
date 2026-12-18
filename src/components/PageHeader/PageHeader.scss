@@ -10,13 +10,18 @@
   border-bottom: 2px solid $color-border;
 
   &__title {
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
     font-size: 1.5rem;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   &__actions {
     display: flex;
+    flex: none;
     gap: $space-2;
   }
 }

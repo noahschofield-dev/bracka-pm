@@ -10,23 +10,23 @@ afterEach(() => {
 describe('readExpanded / writeExpanded', () => {
   it('E77: reads a stored array', () => {
     localStorage.setItem('bracka.list.expanded.u1', '["a","b"]')
-    expect(readExpanded('u1')).toEqual(new Set(['a', 'b']))
+    expect(readExpanded('u1', 'p1')).toEqual(new Set(['a', 'b']))
   })
 
   it('E77: invalid JSON, a non-array, non-strings, or 10,001 entries read as empty', () => {
     const key = 'bracka.list.expanded.u1'
     for (const raw of ['{oops', '{"a":1}', '"x"', '[1,2]', JSON.stringify(Array.from({ length: 10_001 }, (_, i) => `i${i}`))]) {
       localStorage.setItem(key, raw)
-      expect(readExpanded('u1')).toEqual(new Set())
+      expect(readExpanded('u1', 'p1')).toEqual(new Set())
     }
     localStorage.setItem(key, JSON.stringify(Array.from({ length: 10_000 }, (_, i) => `i${i}`)))
-    expect(readExpanded('u1').size).toBe(10_000)
+    expect(readExpanded('u1', 'p1').size).toBe(10_000)
   })
 
   it('E77: round trip, and nothing stored reads as empty', () => {
-    expect(readExpanded('u1')).toEqual(new Set())
-    writeExpanded('u1', new Set(['x', 'y']))
-    expect(readExpanded('u1')).toEqual(new Set(['x', 'y']))
+    expect(readExpanded('u1', 'p1')).toEqual(new Set())
+    writeExpanded('u1', 'p1', new Set(['x', 'y']))
+    expect(readExpanded('u1', 'p1')).toEqual(new Set(['x', 'y']))
   })
 
   it('E77: when localStorage throws, reads are empty and writes do not throw', () => {
@@ -36,16 +36,16 @@ describe('readExpanded / writeExpanded', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('denied')
     })
-    expect(readExpanded('u1')).toEqual(new Set())
-    expect(() => writeExpanded('u1', new Set(['a']))).not.toThrow()
+    expect(readExpanded('u1', 'p1')).toEqual(new Set())
+    expect(() => writeExpanded('u1', 'p1', new Set(['a']))).not.toThrow()
     expect(readColumnState('u1')).toEqual(normalizeColumnState({}))
     expect(() => writeColumnState('u1', normalizeColumnState({}))).not.toThrow()
   })
 
   it('E78: keys include the user id', () => {
-    writeExpanded('A', new Set(['a']))
-    expect(readExpanded('B')).toEqual(new Set())
-    expect(localStorage.getItem('bracka.list.expanded.A')).not.toBeNull()
+    writeExpanded('A', 'p1', new Set(['a']))
+    expect(readExpanded('B', 'p1')).toEqual(new Set())
+    expect(localStorage.getItem('bracka.list.expanded.A.p1')).not.toBeNull()
   })
 })
 

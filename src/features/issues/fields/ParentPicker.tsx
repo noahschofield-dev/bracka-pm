@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { ComboBoxComponent, type FilteringEventArgs } from '@syncfusion/ej2-react-dropdowns'
 import '@syncfusion/ej2-material3-theme/styles/combo-box/index.css'
-import { issueKey } from '../../../../shared/issue.ts'
 import IssueTypeIcon from '../../hierarchy/IssueTypeIcon'
 import { filterParentOptions, type ParentOption } from '../issueForm'
 import { nameFromLabel, useEscapeGuard } from './escapeGuard'
@@ -19,7 +18,7 @@ interface ParentItem extends ParentOption {
   text: string
 }
 
-const toItem = (o: ParentOption): ParentItem => ({ ...o, text: `${issueKey(o.number)} ${o.title}` })
+const toItem = (o: ParentOption): ParentItem => ({ ...o, text: `${o.key} ${o.title}` })
 
 /** Searchable parent picker. Matches the key or the title. */
 export default function ParentPicker({ id, options, value, onChange, disabled }: ParentPickerProps) {
@@ -57,7 +56,7 @@ export default function ParentPicker({ id, options, value, onChange, disabled }:
         itemTemplate={(item: ParentItem) => (
           <span className="issue-field__option">
             <IssueTypeIcon icon={item.typeIcon} color={item.typeColor} label={item.typeName} />
-            <span className="issue-field__key">{issueKey(item.number)}</span>
+            <span className="issue-field__key">{item.key}</span>
             <span className="issue-field__title">{item.title}</span>
           </span>
         )}

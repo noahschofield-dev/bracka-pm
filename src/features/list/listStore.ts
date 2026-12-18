@@ -22,6 +22,7 @@ export interface ListCellActions {
   submitQuickAdd(): Promise<void>
   moveStep(id: string, direction: 'up' | 'down'): void
   openMoveTo(id: string): void
+  openMoveToProject(id: string): void
   addChild(parentId: string): void
   showError(message: string): void
 }
@@ -39,6 +40,8 @@ export interface ListCellState {
   savingCells: ReadonlySet<string>
   quickAdd: { rowId: string; text: string; saving: boolean } | null
   sortActive: boolean
+  /** The project is archived: cells, checkboxes and the row menu are disabled. */
+  readOnly: boolean
   /** A move request is in flight. */
   moving: boolean
   neighbours: Map<string, { previousId: string | null; nextId: string | null }>

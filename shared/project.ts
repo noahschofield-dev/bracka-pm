@@ -1,0 +1,44 @@
+// Project types and constants shared by the API (server/) and the frontend (src/).
+import type { IssueTypeIconName } from './hierarchy.ts'
+
+export const PROJECT_NAME_MAX = 100
+export const PROJECT_DESCRIPTION_MAX = 2000
+export const PROJECT_KEY_MAX = 10
+/** 2 to 10 characters, A-Z and 0-9, starting with a letter. */
+export const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/
+export const PROJECT_KEY_MESSAGE = 'Key must be 2 to 10 letters or digits, starting with a letter'
+export const DEFAULT_PROJECT_ICON: IssueTypeIconName = 'folder'
+export const DEFAULT_PROJECT_COLOR = '#4f46e5'
+
+/** A project as returned by the API (dates are ISO strings). */
+export interface Project {
+  id: string
+  name: string
+  /** Upper-case key such as BRK. Issues show as <key>-<number>. */
+  key: string
+  description: string | null
+  icon: IssueTypeIconName
+  color: string
+  /** When the project was archived (it is read-only then), or null while it is active. */
+  archivedAt: string | null
+  /** Retired keys that still resolve to this project, sorted. */
+  previousKeys: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface NewProject {
+  name: string
+  key: string
+  description?: string
+  icon?: IssueTypeIconName
+  color?: string
+}
+
+export interface ProjectUpdate {
+  name?: string
+  key?: string
+  description?: string | null
+  icon?: IssueTypeIconName
+  color?: string
+}

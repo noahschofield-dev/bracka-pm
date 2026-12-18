@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Outlet } from 'react-router'
+import ProjectsProvider from '../../features/projects/ProjectsProvider'
 import Header from '../Header/Header'
 import SideNav from '../SideNav/SideNav'
 import { SidePanelSlotContext } from './SidePanelSlot'
@@ -15,7 +16,7 @@ export default function Layout() {
   const [panelSlot, setPanelSlot] = useState<HTMLElement | null>(null)
 
   return (
-    <>
+    <ProjectsProvider>
       <Header onMenuClick={() => setNavOpen((open) => !open)} />
       <SideNav open={navOpen} />
       <div className={navOpen ? `${styles.frame} ${styles.shifted}` : styles.frame}>
@@ -26,6 +27,6 @@ export default function Layout() {
         </SidePanelSlotContext.Provider>
         <div ref={setPanelSlot} className={styles.panelSlot} />
       </div>
-    </>
+    </ProjectsProvider>
   )
 }

@@ -4,7 +4,7 @@ import type { Issue } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable, label } from '../db/schema.ts'
-import { api, body, closeDatabase, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createIssue, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
@@ -112,12 +112,13 @@ describe('bulk: validation', () => {
     const { cookie, a } = await three()
     const fillers = Array.from({ length: 499 }, (_, i) => `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
     const ids = await defaultTypeIds()
+    const projectId = await defaultProjectId()
     const all = await listIssues(cookie)
     let prev: string = all[all.length - 1].rank
     const rows: (typeof issueTable.$inferInsert)[] = []
     for (let i = 0; i < 499; i++) {
       prev = rankBetween(prev, null)
-      rows.push({ id: fillers[i], title: `F${i}`, typeId: ids.Task, rank: prev })
+      rows.push({ id: fillers[i], projectId, number: 1000 + i, title: `F${i}`, typeId: ids.Task, rank: prev })
     }
     await db.insert(issueTable).values(rows)
     const res = await bulk(cookie, { ids: [a.id, ...fillers], status: 'done' })

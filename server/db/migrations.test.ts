@@ -6,6 +6,7 @@ import { Client } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { isValidRank } from '../../shared/rank.ts'
 import { DEFAULT_HIERARCHY } from '../hierarchy/defaults.ts'
+import { DEFAULT_PROJECT } from '../projects/defaults.ts'
 import { assertTestDatabaseName, databaseName, resolveTestEnv } from '../test/test-database.ts'
 
 const folder = join(process.cwd(), 'server/db/migrations')
@@ -201,5 +202,118 @@ describe('migrations 0005 and 0006', () => {
       { number: 2, priority: 'medium', description_format: 'text', reporter_id: 'u1', assignee_id: null, start_date: null, due_date: null, estimate: null },
     ])
     expect((await c.query(`SELECT count(*)::int AS n FROM issue_label`)).rows[0].n).toBe(0)
+  }, 60_000)
+})
+
+describe('migrations 0007 to 0009 (projects)', () => {
+  const tags = journal.entries.map((e) => e.tag)
+
+  it('the journal lists 0007 (generated), 0008_seed_default_project and 0009 in order', () => {
+    expect(tags).toHaveLength(10)
+    expect(tags[7]).toMatch(/^0007_/)
+    expect(tags[8]).toBe('0008_seed_default_project')
+    expect(tags[9]).toMatch(/^0009_/)
+  })
+
+  it('E1: issues numbered 1, 2 and 7 all land in BRK with the same numbers; nothing else changes; next_number is 8', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 7)
+
+    await c.query(
+      `INSERT INTO "user" ("id","name","email","email_verified","created_at","updated_at") VALUES ('u1','Test User','test@example.com',true,now(),now())`,
+    )
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    await c.query(
+      `INSERT INTO "issue" ("number","title","description","status","type_id","rank","created_by","created_at","updated_at") OVERRIDING SYSTEM VALUE VALUES
+        (1, 'First', null, 'todo', $1, 'a0', null, '2025-01-01T10:00:00Z', '2025-01-02T10:00:00Z'),
+        (2, 'Second', 'Has a description', 'in_progress', $1, 'a1', 'u1', '2025-02-01T10:00:00Z', '2025-02-03T10:00:00Z'),
+        (7, 'Seventh', null, 'done', $1, 'a2', 'u1', '2025-03-01T10:00:00Z', '2025-03-05T10:00:00Z')`,
+      [typeId],
+    )
+    const cols = `id, number, title, description, description_format, status, type_id, parent_id, rank, priority, reporter_id, assignee_id, start_date, due_date, estimate, created_by, created_at, updated_at`
+    const before = (await c.query(`SELECT ${cols} FROM issue ORDER BY number`)).rows
+    expect(before.map((r) => r.number)).toEqual([1, 2, 7])
+
+    await applyRange(c, 7, journal.entries.length)
+
+    expect((await c.query(`SELECT ${cols} FROM issue ORDER BY number`)).rows).toEqual(before)
+    const projects = (await c.query(`SELECT id, name, key, next_number, archived_at FROM project`)).rows
+    expect(projects).toHaveLength(1)
+    expect(projects[0]).toMatchObject({ name: 'Bracka', key: 'BRK', next_number: 8, archived_at: null })
+    const owners = (await c.query(`SELECT DISTINCT project_id FROM issue`)).rows
+    expect(owners).toEqual([{ project_id: projects[0].id }])
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue WHERE project_id IS NULL`)).rows[0].n).toBe(0)
+    expect((await c.query(`SELECT count(*)::int AS n FROM project_key_alias`)).rows[0].n).toBe(0)
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue_key_alias`)).rows[0].n).toBe(0)
+  }, 60_000)
+
+  it('E1: the whole journal applied on issues created before any later migration keeps their data', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 2)
+    await c.query(
+      `INSERT INTO "issue" ("title","status","created_at","updated_at") VALUES ('Old', 'todo', '2025-01-01T10:00:00Z', '2025-01-02T10:00:00Z')`,
+    )
+    await applyRange(c, 2, journal.entries.length)
+    const row = (await c.query(`SELECT i.number, i.title, i.updated_at, p.key, p.next_number FROM issue i JOIN project p ON p.id = i.project_id`)).rows[0]
+    expect(row).toMatchObject({ number: 1, title: 'Old', key: 'BRK', next_number: 2 })
+    expect(new Date(row.updated_at).toISOString()).toBe('2025-01-02T10:00:00.000Z')
+  }, 60_000)
+
+  it('E2: an empty database gets project BRK with next_number 1 and no issues', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    const projects = (await c.query(`SELECT name, key, next_number, archived_at FROM project`)).rows
+    expect(projects).toEqual([{ name: 'Bracka', key: 'BRK', next_number: 1, archived_at: null }])
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue`)).rows[0].n).toBe(0)
+  }, 60_000)
+
+  it('E3: number and project_id are NOT NULL, number has no identity, numbers are unique per project', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+
+    const columns = (
+      await c.query(
+        `SELECT column_name, is_nullable, is_identity FROM information_schema.columns WHERE table_name = 'issue' AND column_name IN ('number','project_id') ORDER BY column_name`,
+      )
+    ).rows
+    expect(columns).toEqual([
+      { column_name: 'number', is_nullable: 'NO', is_identity: 'NO' },
+      { column_name: 'project_id', is_nullable: 'NO', is_identity: 'NO' },
+    ])
+    expect(
+      (await c.query(`SELECT count(*)::int AS n FROM pg_constraint WHERE conname = 'issue_number_unique'`)).rows[0].n,
+    ).toBe(0)
+
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const ops = (
+      await c.query(`INSERT INTO project (name, key, icon, color) VALUES ('Operations','OPS','folder','#4f46e5') RETURNING id`)
+    ).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    const insert = (project: string, number: number | null, rank: string) =>
+      c.query(`INSERT INTO issue (project_id, number, title, type_id, rank) VALUES ($1, $2, 'T', $3, $4)`, [
+        project,
+        number,
+        typeId,
+        rank,
+      ])
+
+    await insert(brk, 1, 'a0')
+    await insert(ops, 1, 'a1') // the same number in another project
+    await expect(insert(brk, 1, 'a2')).rejects.toThrow(/issue_project_number_unique_idx/)
+    await expect(insert(brk, null, 'a3')).rejects.toThrow(/null value/)
+    await expect(
+      c.query(`INSERT INTO issue (number, title, type_id, rank) VALUES (9, 'T', $1, 'a4')`, [typeId]),
+    ).rejects.toThrow(/null value/)
+    // The identity is gone, so omitting the number fails instead of generating one.
+    await expect(
+      c.query(`INSERT INTO issue (project_id, title, type_id, rank) VALUES ($1, 'T', $2, 'a5')`, [brk, typeId]),
+    ).rejects.toThrow(/null value/)
+  }, 60_000)
+
+  it('E4: the seeded project matches DEFAULT_PROJECT', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    const row = (await c.query(`SELECT name, key, icon, color FROM project`)).rows
+    expect(row).toEqual([{ ...DEFAULT_PROJECT }])
   }, 60_000)
 })

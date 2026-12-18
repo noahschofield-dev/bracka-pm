@@ -41,8 +41,12 @@ export interface IssueRollup {
 /** An issue as returned by the API (dates are ISO strings). */
 export interface Issue {
   id: string
-  /** Human-friendly sequence number. The UI shows it as BRK-<number>. */
+  /** The project this issue belongs to. */
+  projectId: string
+  /** Sequence number inside the project. Shown as <PROJECT KEY>-<number>, see `key`. */
   number: number
+  /** The display key, e.g. BRK-12, built by the server from the project's current key. */
+  key: string
   title: string
   description: string | null
   status: IssueStatus
@@ -70,6 +74,8 @@ export interface Issue {
 }
 
 export interface NewIssue {
+  /** Required: the project the issue is created in. */
+  projectId: string
   title: string
   description?: string
   descriptionFormat?: DescriptionFormat
@@ -121,5 +127,29 @@ export interface BulkIssueUpdate {
   removeLabels?: string[]
 }
 
-export const ISSUE_KEY_PREFIX = 'BRK'
-export const issueKey = (number: number) => `${ISSUE_KEY_PREFIX}-${number}`
+/** Body of POST /api/issues/:id/move-to-project. `detach` is needed when the issue has a parent. */
+export interface MoveToProjectBody {
+  projectId: string
+  detach?: boolean
+}
+
+/** `movedIds` lists the moved issue and all its descendants, root first. */
+export interface MoveToProjectResult {
+  issue: Issue
+  movedIds: string[]
+}
+
+export const issueKey = (projectKey: string, number: number) => `${projectKey}-${number}`
+
+const ISSUE_KEY_TEXT = /^([A-Za-z][A-Za-z0-9]{1,9})-([1-9][0-9]*)$/
+const ISSUE_NUMBER_MAX = 2147483647
+
+/** Reads text like "brk-12" into an upper-case project key and a number, or null when it isn't a key. */
+export function parseIssueKey(text: string): { projectKey: string; number: number } | null {
+  const match = ISSUE_KEY_TEXT.exec(text.trim())
+  if (!match) return null
+  if (match[2].length > 10) return null
+  const number = Number(match[2])
+  if (number > ISSUE_NUMBER_MAX) return null
+  return { projectKey: match[1].toUpperCase(), number }
+}

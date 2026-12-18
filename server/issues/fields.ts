@@ -1,10 +1,10 @@
 // Small helpers for the issue fields added in phase 2: users, dates and labels.
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
-import { LABELS_PER_ISSUE_MAX } from '../../shared/issue.ts'
+import { LABELS_PER_ISSUE_MAX, issueKey } from '../../shared/issue.ts'
 import { db } from '../db/index.ts'
-import { issue, issueLabel, label, user } from '../db/schema.ts'
+import { issue, issueLabel, label, project, user } from '../db/schema.ts'
 import { HierarchyRuleError } from '../hierarchy/rules.ts'
-import type { Executor } from '../hierarchy/queries.ts'
+import type { Executor, IssueScope } from '../hierarchy/queries.ts'
 
 /** A 400 about one field, with a message that is safe to show to people. */
 export class IssueFieldError extends HierarchyRuleError {
@@ -105,31 +105,36 @@ export async function removeLabelsFromIssues(executor: Executor, issueIds: strin
     )
 }
 
-/** The issues (among `issueIds`) that have more than LABELS_PER_ISSUE_MAX labels, by number. */
+/** The issues (among `issueIds`) that have more than LABELS_PER_ISSUE_MAX labels, ordered by project key, then number. */
 export async function issuesOverLabelLimit(
   executor: Executor,
   issueIds: string[],
-): Promise<{ id: string; number: number }[]> {
+): Promise<{ id: string; key: string }[]> {
   if (issueIds.length === 0) return []
-  return executor
-    .select({ id: issue.id, number: issue.number })
+  const rows = await executor
+    .select({ id: issue.id, projectKey: project.key, number: issue.number })
     .from(issueLabel)
     .innerJoin(issue, eq(issue.id, issueLabel.issueId))
+    .innerJoin(project, eq(project.id, issue.projectId))
     .where(inArray(issueLabel.issueId, issueIds))
-    .groupBy(issue.id, issue.number)
+    .groupBy(issue.id, project.key, issue.number)
     .having(sql`count(*) > ${LABELS_PER_ISSUE_MAX}`)
-    .orderBy(asc(issue.number))
+    .orderBy(asc(project.key), asc(issue.number))
+  return rows.map((row) => ({ id: row.id, key: issueKey(row.projectKey, row.number) }))
 }
 
 /** Label names per issue, sorted case-insensitively. Issues without labels are absent. */
-export async function getLabelsByIssue(executor: Executor, issueIds?: string[]): Promise<Map<string, string[]>> {
+export async function getLabelsByIssue(executor: Executor, scope: IssueScope): Promise<Map<string, string[]>> {
   const map = new Map<string, string[]>()
-  if (issueIds && issueIds.length === 0) return map
+  if (Array.isArray(scope) && scope.length === 0) return map
   const query = executor
     .select({ issueId: issueLabel.issueId, name: label.name })
     .from(issueLabel)
     .innerJoin(label, eq(label.id, issueLabel.labelId))
-  const rows = await (issueIds ? query.where(inArray(issueLabel.issueId, issueIds)) : query).orderBy(...labelOrder)
+  const rows = await (Array.isArray(scope)
+    ? query.where(inArray(issueLabel.issueId, scope))
+    : query.innerJoin(issue, eq(issue.id, issueLabel.issueId)).where(eq(issue.projectId, scope.projectId))
+  ).orderBy(...labelOrder)
   for (const row of rows) {
     const list = map.get(row.issueId)
     if (list) list.push(row.name)

@@ -13,10 +13,12 @@ interface DescriptionSectionProps {
   descriptionFormat: DescriptionFormat
   /** Rejects with an Error to show its message and keep the editor open. */
   onSave: (changes: IssueUpdate) => Promise<void>
+  /** Hides "Edit description". */
+  readOnly?: boolean
 }
 
 /** The description in the details panel: read view, and an editor with Save and Cancel. */
-export default function DescriptionSection({ description, descriptionFormat, onSave }: DescriptionSectionProps) {
+export default function DescriptionSection({ description, descriptionFormat, onSave, readOnly = false }: DescriptionSectionProps) {
   const [editing, setEditing] = useState(false)
   const [html, setHtml] = useState('')
   const [saving, setSaving] = useState(false)
@@ -56,7 +58,7 @@ export default function DescriptionSection({ description, descriptionFormat, onS
     <section className="issue-details__section" aria-labelledby="issue-details-description-heading">
       <div className="issue-details__section-head">
         <h4 id="issue-details-description-heading" className="issue-details__label">Description</h4>
-        {!editing && (
+        {!editing && !readOnly && (
           <PageButton
             title="Edit description"
             variant="tertiary"

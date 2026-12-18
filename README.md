@@ -89,23 +89,25 @@ volume, so otherwise the app fails with `password authentication failed for user
 .
 ├── docker-compose.yml        Postgres service (host port 5433)
 ├── drizzle.config.ts         drizzle-kit config (schema + migrations paths)
-├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts, hierarchy.ts, rank.ts, api.ts, richText.ts, dates.ts, user.ts, rollup.ts)
+├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts, project.ts, hierarchy.ts, rank.ts, api.ts, richText.ts, dates.ts, user.ts, rollup.ts)
 ├── eslint.config.js          Browser rules for src/, Node rules for server/
 ├── vitest.config.ts          Test projects: web (jsdom), shared, server (test database)
 ├── CLAUDE.md                 Rules for AI assistants
 ├── .claude/                  Claude Code agents, /pipeline command, settings and guard hook
 ├── pipeline/                 Pipeline run folders (git-ignored) and requests/ (feature briefs, committed)
 ├── server/                   Node API (not bundled with the frontend)
-│   ├── app.ts                Hono app: mounts auth, issues, hierarchy, health, example protected route
+│   ├── app.ts                Hono app: mounts auth, issues, projects, hierarchy, health, example protected route
 │   ├── index.ts              Starts the HTTP server for app.ts
 │   ├── test/                 Test database setup and API test helpers
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
-│   ├── routes/issues.ts      Issues API (list, create, update, bulk update, move, children, ancestors)
+│   ├── routes/issues.ts      Issues API (list, by-key lookup, create, update, bulk update, move, move to project, children, ancestors)
+│   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore)
 │   ├── routes/hierarchy.ts   Issue hierarchy API (levels and issue types)
 │   ├── routes/users.ts       GET /api/users (id, name, email for the assignee and reporter pickers)
 │   ├── routes/labels.ts      GET /api/labels (every label used so far)
 │   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels, bulk label helpers)
 │   ├── hierarchy/            rules.ts (the one place hierarchy rules live), queries.ts (roll-ups, ancestors), defaults.ts (default hierarchy)
+│   ├── projects/             rules.ts (archived = read-only, key rules, number allocation, moving a subtree), queries.ts (projects, key lookup), defaults.ts (the default project BRK)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
 │   └── db/
@@ -113,6 +115,7 @@ volume, so otherwise the app fails with `password authentication failed for user
 │       ├── schema.ts         Schema entry point: re-exports every table file
 │       ├── issue-schema.ts   The `issue` table
 │       ├── hierarchy-schema.ts   The `hierarchy_level` and `issue_type` tables
+│       ├── project-schema.ts The `project` and `project_key_alias` tables (`issue_key_alias` lives in issue-schema.ts)
 │       ├── label-schema.ts   The `label` and `issue_label` tables
 │       ├── auth-schema.ts    GENERATED auth tables (user, session, account, verification)
 │       └── migrations/       SQL migrations (commit these)
@@ -127,12 +130,13 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk), useIssueLookups (hierarchy, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, RichTextView, EditableText
     ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported). `MultiOptionSelect` is the checkbox multi-select the List filters use
     ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal, MoveIssueModal
+    ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, projectPrefs (last-used project), useNavProject
     ├── features/users/       api.ts (GET /api/users)
-    ├── features/hierarchy/   Issue hierarchy settings: HierarchyEditor, LevelModal, IssueTypeModal, ConflictAlert, IssueTypeIcon
+    ├── features/hierarchy/   Issue hierarchy settings: HierarchyEditor, LevelModal, IssueTypeModal, IconColorFields (icon and color pickers, also used by ProjectModal), ConflictAlert, IssueTypeIcon
     ├── components/
     │   ├── Layout/           Signed-in frame: Header + SideNav + routed page
     │   ├── Header/           Top bar: menu toggle, BRACKA wordmark, user menu (sign out)
-    │   ├── SideNav/          Left navigation (items in SideNavData.tsx)
+    │   ├── SideNav/          Left navigation with the project switcher (items in SideNavData.tsx)
     │   ├── PageHeader/       Page title row with optional action buttons
     │   ├── Buttons/          PageButton (primary / secondary / tertiary / danger)
     │   ├── Modal/            Centered dialog over a dimmed page
@@ -140,7 +144,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── FormField/        Label + error wrapper and the `.form-control` input style
     │   ├── UserAvatar/       Circle with a user's initials
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides and card template
-    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, IssueHierarchyPage
+    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, IssueHierarchyPage
     ├── test/setup.ts         Testing Library setup for frontend tests
     └── styles/               _tokens.scss (variables), global.scss (base styles)
 ```
@@ -277,20 +281,99 @@ tokens in `_tokens.scss`. Each has a plain `.scss` file next to it using BEM-sty
 
 Icons come from `@phosphor-icons/react` (import names end in `Icon`, e.g. `HouseIcon`).
 
+## Projects
+
+Every issue belongs to exactly one **project**. A project has a **key** (for example `BRK`) and its own
+issue counter, so issues are shown as `<KEY>-<number>`. The migration creates the project **Bracka**
+(`BRK`) and moves every existing issue into it with its number unchanged. Any signed-in user can see,
+create, edit, archive and restore every project (there are no per-project permissions yet).
+
+**Using it**
+- **Projects page** (`/projects`, "PROJECTS" in the side nav): a table of projects with **Create project**,
+  **Edit**, **Archive** (asks first) and **Restore**, and a "Show archived" checkbox. A name links to the
+  project's board.
+- **Project switcher** (top of the side nav): "Project: <name>" opens a list of the active projects and
+  "All projects". A link keeps the page you are on (board or list) and drops the query.
+- **URLs:** `/p/<KEY>/board` and `/p/<KEY>/list` (`/p/<KEY>` opens the board). `/boards` and `/list`
+  (query kept) redirect to the last-used project, else the first active one, else `/projects`. A lower-case
+  or former key redirects to the current key, keeping the page, query and hash. An unknown key shows
+  "There's no project with the key XYZ."
+- **Keys:** 2 to 10 characters, `A-Z` and `0-9`, starting with a letter, unique (any letter case is
+  accepted and stored upper case). Changing a key renames every issue (`BRK-12` becomes `NEW-12`). The old
+  key is kept as an **alias** and still resolves, and **no other project can take a retired key**; its own
+  project can take it back.
+- **Numbers** are per project (`project.next_number`, taken under a row lock) and are never reused. The
+  first issue in a new project is `OPS-1` while `BRK` keeps counting.
+- **Archiving** removes a project from the side nav and the switcher and makes it read-only. It can still be
+  opened from the Projects page (a banner says it's archived and offers **Restore**), but the server refuses
+  every edit, create, move and bulk change of its issues, and the board and list disable their controls.
+  Nothing is ever deleted. A project can't be edited while archived.
+- **Move to another project…** (the details panel on the board, and the row menu on the list): moves the
+  issue **and all its descendants** to another active project in one transaction. Ranks don't change and the
+  subtree gets new numbers (the item gets the lowest). Old keys keep working. A child is always in its
+  parent's project, so an item that has a parent is cut from it (the dialog says so first) and lands at the
+  top level; use "Move to…" afterwards to re-parent it. Moving back to a former project gives a **new**
+  number there; the earlier key stays an alias.
+- The Create dialog has a **Project** field (default: the current one; locked in "Add child issue"). Picking
+  another project clears Parent and offers that project's issues. After creating in another project, the
+  board shows a notice with a link to that board.
+- The **hierarchy** (levels and types) is still global and shared by every project. Issues in an archived
+  project can still block a hierarchy change; restore the project to fix them.
+
+**Saved in your browser** (`localStorage`): `bracka.project.last.<userId>` is the id of the last-used
+project (the id, so a key change doesn't lose it).
+
+**Data model**
+
+| Table | Notes |
+|---|---|
+| `project` | `id`, `name`, `key` (unique), `description`, `icon`, `color`, `next_number` (the next number to hand out), `archived_at` (null while active), `created_by`, `created_at`, `updated_at` (not touched when an issue is created) |
+| `project_key_alias` | `key` (primary key), `project_id`: retired project keys that still resolve |
+| `issue_key_alias` | `(project_id, number)` (primary key), `issue_id`: the former key of a moved issue. Stores the project id, so it survives later key changes of that project |
+| `issue.project_id` | required. `issue.number` is no longer an identity column; `(project_id, number)` is unique |
+
+Invariants the server keeps (under the same advisory lock as hierarchy writes): a child is in its parent's
+project; a project key is never the current or a retired key of another project; a number is never given
+out twice in a project.
+
+**API** (all require a signed-in user)
+
+| Method and path | Body | Result |
+|---|---|---|
+| `GET /api/projects` | none | `{ projects: Project[] }`, archived ones included, ordered by name. Each has `previousKeys` |
+| `POST /api/projects` | `{ name, key, description?, icon?, color? }` | `201 { project }`. `400 { error, field }` for a bad or taken key (`field: 'key'`) |
+| `PATCH /api/projects/:id` | any of the create fields (`description: null` clears it), at least one | `{ project }`. `400` if the project is archived |
+| `POST /api/projects/:id/archive` | none | `{ project }`. Archiving twice is fine (200, date unchanged) |
+| `POST /api/projects/:id/restore` | none | `{ project }`. Restoring an active project is fine (200, unchanged) |
+| `GET /api/issues?projectId=` | none | one project's issues (see "Issues and the board") |
+| `GET /api/issues/by-key/:key` | none | `{ issue }` for `BRK-12` (any letter case, current or former project key, current or former number); `404` otherwise. No page uses it yet |
+| `POST /api/issues/:id/move-to-project` | `{ projectId, detach? }` | `{ issue, movedIds }` (moved ids, root first). `detach: true` is required when the issue has a parent |
+
+An id that isn't a uuid or isn't found gives `404 { error: 'Not found' }`.
+
+**How it's built.** `ProjectsProvider` (mounted in `Layout`) loads the projects once for the side nav and the
+pages. `ProjectRoute` (the element for `/p/:projectKey`) picks the project from the URL, redirects former
+keys, shows the archived banner and provides the project through `useCurrentProject()`. `BoardPage` and
+`ListPage` call `useIssues(project.id)`. The server returns each issue's `key`, so the frontend never builds
+one. Key changes, project edits and archiving run in `withHierarchyLock`; moving a subtree locks its issue
+rows in id order, like the bulk edit, so the two can't deadlock.
+
 ## Issues and the board
 
-The **Board** page (`/boards`, "BOARDS" in the side nav) shows issues as cards in three columns:
-To do, In progress and Done. Issues live in Postgres; all signed-in users see the same board.
+The **Board** page (`/p/<KEY>/board`, "BOARD" in the side nav) shows one project's issues as cards in three
+columns: To do, In progress and Done. Issues live in Postgres; all signed-in users see the same boards.
+See "Projects" for keys, URLs, archiving and moving issues between projects.
 
 **Using it**
 - **Create issue** (top right, or press **C** on the Board page when you aren't typing in a
-  field) opens a centered dialog with: Type (grouped by level), Summary (required), Description
+  field; both are hidden in an archived project) opens a centered dialog with: Project (default: the
+  current one), Type (grouped by level), Summary (required), Description
   (rich text), Parent (only issues on the level above the chosen type), Assignee, Reporter
   (defaults to you), Priority (default Medium), Start date, Due date, Labels (type a new label and
   press Enter) and Estimate (0 to 9999). "Assign to me" sits under the Assignee and Reporter
   fields. Errors show under the field they belong to. New issues start in "To do".
   - **Create another** (checkbox in the footer) keeps the dialog open after a create and keeps the
-    Type, Parent and Assignee, so you can add several similar issues quickly.
+    Project, Type, Parent and Assignee, so you can add several similar issues quickly.
   - **Ctrl/Cmd+Enter** submits from anywhere in the form.
   - Closing the dialog (Cancel, X, Escape or a click outside) after typing asks "Discard this
     issue?" first. Escape with a picker's list open only closes the list.
@@ -306,12 +389,15 @@ To do, In progress and Done. Issues live in Postgres; all signed-in users see th
 - **Drag a card** to another column to change its status. The change is saved right away. If
   saving fails, an error banner appears and the board reloads from the server.
 - Cards show the type icon (accessible name = the type name), the issue number
-  (`BRK-<number>`), a **priority icon** (every card, including Medium), the **due date** when
+  (`<KEY>-<number>`), a **priority icon** (every card, including Medium), the **due date** when
   one is set (red, and read as "overdue", when it's in the past and the issue isn't Done), and
   the **assignee's initials** in a circle (or "Unassigned" with a profile icon). A card whose
   issue has a parent also shows the parent's key above the title. If the issue types or people
   fail to load, the board still works (cards just lose the icons or show "?" for assignees) and a
   banner says what failed.
+- **Archived project:** a banner at the top says so and offers Restore; there is no Create button or **C**
+  shortcut, cards can't be dragged and the details panel is read-only (the breadcrumb and child links still
+  work).
 - **Group by assignee** (button in the board header, `aria-pressed`) shows one swimlane per
   assignee, sorted by name, with "Unassigned" last. It's remembered in `localStorage`
   (`bracka.board.groupBy`). Dragging a card between lanes is disabled, so dragging never
@@ -327,7 +413,8 @@ To do, In progress and Done. Issues live in Postgres; all signed-in users see th
 | Column | Notes |
 |---|---|
 | `id` | uuid, primary key |
-| `number` | auto-incrementing, unique. Shown as `BRK-<number>` |
+| `project_id` | the project the issue belongs to (`project`), required. A child is always in its parent's project |
+| `number` | the number inside the project, taken from `project.next_number`. Unique together with `project_id`. Shown as `<PROJECT KEY>-<number>` (the API sends it as `key`) |
 | `title` | required, max 200 characters |
 | `description` | optional. Plain text (max 5000 characters) or sanitized HTML (max 50,000), see `description_format` |
 | `description_format` | enum `text` / `html` (default `text`): how `description` is stored |
@@ -357,9 +444,9 @@ and it appears as a new column automatically.
 
 | Method and path | Body | Result |
 |---|---|---|
-| `GET /api/issues` | none | `{ issues: Issue[] }` in rank order (the same as oldest first until something is moved). Each issue has `typeId`, `parentId`, `rank`, `rollup` and the fields below |
-| `POST /api/issues` | `{ title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
-| `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid or a hierarchy rule refuses it |
+| `GET /api/issues?projectId=` | none | `{ issues: Issue[] }` for that project in rank order (the same as oldest first until something is moved). `projectId` is **required**: missing or malformed gives `400`, an unknown project `404`. An archived project's issues are still returned. Each issue has `projectId`, `key`, `typeId`, `parentId`, `rank`, `rollup` and the fields below |
+| `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
+| `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid, a hierarchy rule refuses it, the parent is in another project, or the issue's project is archived. `projectId` can't be changed here (use move to project) |
 | `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`) | `{ issue }`. Re-parents and/or places the issue next to a sibling |
 | `POST /api/issues/bulk` | `{ ids (1 to 500), status?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
 | `GET /api/users` | none | `{ users: [{ id, name, email }] }` for every registered user, sorted by name. Only those three fields are returned. Registration is open, so any signed-in user can see every user's email; revisit this with organizations and roles |
@@ -390,7 +477,7 @@ rewritten.
 shifts the day in other time zones); use `shared/dates.ts`.
 
 Error bodies are `{ error }`, plus `field` (the request field it is about) for validation and rule
-errors, plus `conflicts` (`{ count, issues: [{ id, number, title }] }`, at most 50 listed) when
+errors, plus `conflicts` (`{ count, issues: [{ id, key, number, title }] }`, at most 50 listed) when
 issues are in the way of a hierarchy change.
 
 **How the board is built** (`components/KanbanBoard`, `pages/BoardPage.tsx`)
@@ -421,13 +508,16 @@ passes `swimlaneSettings` (`keyField: 'assigneeKey'`, `textField: 'assigneeName'
 off, empty lanes hidden, lanes sorted by name with Unassigned last) to the Syncfusion Kanban and
 calls `refresh()` after the change. When it's off no `swimlaneSettings` is passed.
 
-**Note:** issues are not yet scoped to a workspace (see the roadmap below).
+**Note:** projects are not yet scoped to a workspace (see the roadmap below).
 
 ## List view
 
-The **List** page (`/list`, "LIST" in the side nav) shows every issue as an expandable tree: issues
-with no parent at the top, children under their parent, siblings in rank order. It loads everything
-with one `GET /api/issues` and keeps long lists smooth with row virtualization.
+The **List** page (`/p/<KEY>/list`, "LIST" in the side nav; `/list` redirects to the last-used project) shows
+one project's issues as an expandable tree: issues with no parent at the top, children under their parent,
+siblings in rank order. It loads the project with one `GET /api/issues?projectId=` and keeps long lists
+smooth with row virtualization. The row **Actions** menu has **Move to another project…** after "Move to…"
+(also for top-level issues). In an archived project the cells, checkboxes and Actions button are disabled, the
+add rows are hidden and rows can't be dragged.
 
 **Using it**
 - **Columns.** Key, Type, Summary, Status, Assignee, Priority, Start, Due, Estimate and Progress are
@@ -483,8 +573,9 @@ Actions menu, Up/Down (wrapping), Home/End move between items, Enter or Space pi
 it and Tab leaves it.
 
 **Saved in your browser** (`localStorage`, per user id): `bracka.list.columns.<userId>` (column order,
-hidden columns, widths) and `bracka.list.expanded.<userId>` (the ids of expanded parents). If storage is
-unavailable they just aren't remembered.
+hidden columns, widths) and `bracka.list.expanded.<userId>.<projectId>` (the ids of expanded parents, per project). The first time
+a project is opened, the older `bracka.list.expanded.<userId>` key (from before projects) is read once as a
+starting point and left in place. If storage is unavailable they just aren't remembered.
 
 **How it's built** (`src/features/list/`, `src/pages/ListPage.tsx`)
 - `buildListRows` (`listRows.ts`) turns the issues, the query and the expanded and pinned ids into the
@@ -536,7 +627,9 @@ today). When workspaces arrive, `hierarchy_level` gets a `workspace_id`.
 - **Parents:** top-level issues have no parent. Issues below the top level may have no parent
   too, but if they have one it must be on the level directly above.
 - **Statuses and keys** don't depend on the type: every type uses To do / In progress / Done and
-  `BRK-<number>`.
+  `<KEY>-<number>`.
+- **Projects:** the hierarchy is global, shared by every project. A parent must also be in the **same
+  project** as its child (checked before the level rule); the server refuses a parent from another project.
 
 **The default hierarchy** (seeded by migration `0003_seed_default_hierarchy`): the levels are
 Epic (type Epic), then Standard (types Story, Task, Bug), then Sub-task (type Sub-task).
@@ -660,8 +753,10 @@ const { cookie } = await signUp() // a fresh synthetic user with a session
 const res = await api('/api/issues', { cookie })
 ```
 
-`resetDatabase()` also re-seeds the default hierarchy (Epic > Standard > Sub-task), so every test
-starts with it; `defaultTypeIds()` returns the seeded type ids by name. `server/db/migrations.test.ts`
+`resetDatabase()` also re-seeds the default hierarchy (Epic > Standard > Sub-task) and the default project
+`BRK`, so every test starts with them; `defaultTypeIds()` returns the seeded type ids by name and
+`defaultProjectId()` the id of `BRK`. The `createIssue` and `listIssues` helpers in `server/test/tree-helpers.ts`
+use `BRK` when no `projectId` is given. `server/db/migrations.test.ts`
 applies the migrations to a scratch `*_migration_test` database to check data survives them.
 
 **Syncfusion in web tests.** jsdom can't run the Syncfusion pickers or the editor, so web tests
@@ -728,6 +823,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Projects (phase 1):** every issue now belongs to a project with its own key and numbering (tables `project`, `project_key_alias`, `issue_key_alias`; `issue.project_id`). Migrations `0007` to `0009` create the project Bracka (`BRK`), move every existing issue into it with its number unchanged, and replace the global number identity with a counter per project. Added the Projects page, a project switcher, board and list at `/p/<KEY>/…`, archiving, Move to another project, `/api/projects`, and `GET /api/issues/by-key/:key`. `GET` and `POST /api/issues` now require `projectId`. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Public repo rule:** `CLAUDE.md` now states the repository is public, so no real company, customer or personal data goes into code, tests, docs, briefs, commits or PRs.
 - **Pipeline briefs in git:** `pipeline/requests/` (feature briefs such as the `platform/` roadmap) is now committed so it syncs between machines; pipeline run folders stay git-ignored.
 - **Issue hierarchy (phase 3): List view.** Added the List page (`/list`, LIST in the side nav), built on the Syncfusion TreeGrid: the whole hierarchy as an expandable tree (expansion remembered per user), inline editing of summary, status, assignee, priority, dates, estimate and labels, drag and drop plus Move up/down and Move to… to reorder and re-parent (D1 checked in the UI and on the server), quick-add rows, search that keeps ancestors in view, filters and sorting kept in the URL, configurable columns saved per user, multi-select bulk edit through the new transactional `POST /api/issues/bulk` (at most 500 issues), and virtual scrolling for large lists. New dependency: `@syncfusion/ej2-react-treegrid`. No migration. Run `npm install`.

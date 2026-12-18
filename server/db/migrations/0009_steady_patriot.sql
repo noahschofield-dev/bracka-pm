@@ -1,0 +1,1 @@
+ALTER TABLE "issue" ALTER COLUMN "project_id" SET NOT NULL;

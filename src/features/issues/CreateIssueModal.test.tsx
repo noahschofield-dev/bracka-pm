@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Issue } from '../../../shared/issue.ts'
 import { ApiError } from '../../lib/api'
-import { ada, bob, hierarchy, makeIssue, users } from '../../test/fixtures'
+import { ada, bob, hierarchy, makeIssue, project, users } from '../../test/fixtures'
 import * as api from './api'
 import CreateIssueModal from './CreateIssueModal'
 
@@ -24,6 +24,8 @@ function setup(props: Partial<React.ComponentProps<typeof CreateIssueModal>> = {
       onClose={onClose}
       onCreated={onCreated}
       hierarchy={hierarchy}
+      projects={[project]}
+      project={project}
       issues={issues}
       users={users}
       labels={['Existing']}
@@ -166,6 +168,7 @@ describe('CreateIssueModal: request payload', () => {
     await user.click(createButton())
     await waitFor(() => expect(api.createIssue).toHaveBeenCalledTimes(1))
     expect(api.createIssue).toHaveBeenCalledWith({
+      projectId: 'p-brk',
       title: 'Hello',
       typeId: 't-task',
       reporterId: ada.id,
@@ -189,6 +192,7 @@ describe('CreateIssueModal: request payload', () => {
     await user.click(createButton())
     await waitFor(() => expect(api.createIssue).toHaveBeenCalled())
     expect(api.createIssue).toHaveBeenCalledWith({
+      projectId: 'p-brk',
       title: 'Full',
       description: 'Some text',
       descriptionFormat: 'html',

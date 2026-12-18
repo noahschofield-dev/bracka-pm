@@ -1,4 +1,4 @@
-import { HouseIcon, FoldersIcon, ListBulletsIcon, TreeStructureIcon } from '@phosphor-icons/react'
+import { HouseIcon, FoldersIcon, KanbanIcon, ListBulletsIcon, TreeStructureIcon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 
 export interface SideNavItem {
@@ -8,9 +8,17 @@ export interface SideNavItem {
 }
 
 // Add an entry here when you add a top-level page (and its <Route> in App.tsx).
-export const sideNavItems: SideNavItem[] = [
-  { title: 'HOME', icon: <HouseIcon size={20} />, link: '/' },
-  { title: 'BOARDS', icon: <FoldersIcon size={20} />, link: '/boards' },
-  { title: 'LIST', icon: <ListBulletsIcon size={20} />, link: '/list' },
-  { title: 'HIERARCHY', icon: <TreeStructureIcon size={20} />, link: '/settings/issue-hierarchy' },
-]
+// BOARD and LIST belong to a project, so they are left out when there is no project to open.
+export function sideNavItems(projectKey: string | null): SideNavItem[] {
+  return [
+    { title: 'HOME', icon: <HouseIcon size={20} />, link: '/' },
+    ...(projectKey
+      ? [
+          { title: 'BOARD', icon: <KanbanIcon size={20} />, link: `/p/${projectKey}/board` },
+          { title: 'LIST', icon: <ListBulletsIcon size={20} />, link: `/p/${projectKey}/list` },
+        ]
+      : []),
+    { title: 'PROJECTS', icon: <FoldersIcon size={20} />, link: '/projects' },
+    { title: 'HIERARCHY', icon: <TreeStructureIcon size={20} />, link: '/settings/issue-hierarchy' },
+  ]
+}

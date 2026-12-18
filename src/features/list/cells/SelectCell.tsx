@@ -9,6 +9,7 @@ export function SelectCell({ row, store }: CellProps) {
 
 function IssueSelect({ row, store }: IssueCellProps) {
   const selected = useListStore(store, (s) => s.selectedIds.has(row.id))
+  const readOnly = useListStore(store, (s) => s.readOnly)
   return (
     <input
       type="checkbox"
@@ -16,6 +17,7 @@ function IssueSelect({ row, store }: IssueCellProps) {
       data-cell-activate
       aria-label={`Select ${row.code}`}
       checked={selected}
+      disabled={readOnly}
       onChange={() => store.get().actions.toggleSelected(row.id)}
     />
   )
@@ -24,6 +26,7 @@ function IssueSelect({ row, store }: IssueCellProps) {
 /** The header of the select column: select (or clear) every shown matching issue. */
 export function SelectAllHeader({ store }: { store: ListStore }) {
   const mode = useListStore(store, (s) => s.selectAll)
+  const readOnly = useListStore(store, (s) => s.readOnly)
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = mode === 'some'
@@ -35,6 +38,7 @@ export function SelectAllHeader({ store }: { store: ListStore }) {
       className="list-cell__select"
       aria-label="Select all shown issues"
       checked={mode === 'all'}
+      disabled={readOnly}
       onChange={() => store.get().actions.toggleSelectAll()}
     />
   )

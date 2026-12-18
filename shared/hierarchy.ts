@@ -99,6 +99,8 @@ export interface Hierarchy {
 
 export interface IssueRef {
   id: string
+  /** Display key such as BRK-12. Conflicts can span projects. */
+  key: string
   number: number
   title: string
 }

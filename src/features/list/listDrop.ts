@@ -1,7 +1,7 @@
 // What a drop (or a Move up / Move down) means, checked against the hierarchy rules before any
 // request is sent. The server checks the same rules again (server/hierarchy/rules.ts planMove).
 import { findType, isParentLevel, type Hierarchy } from '../../../shared/hierarchy.ts'
-import { issueKey, type Issue, type MoveIssueBody } from '../../../shared/issue.ts'
+import type { Issue, MoveIssueBody } from '../../../shared/issue.ts'
 import type { ListRow } from './listRows'
 
 /** Where in the target row the pointer was: its top, middle or bottom third. */
@@ -39,7 +39,7 @@ export function moveTargetCheck(
     return `${draggedType.type.name} issues are on the top level ("${hierarchy.levels[0].name}"), so they can't have a parent.`
   }
   if (!isParentLevel(draggedType.levelIndex, parentType.levelIndex)) {
-    return `${issueKey(parent.number)} is on the "${hierarchy.levels[parentType.levelIndex].name}" level. A ${draggedType.type.name}'s parent must be on the "${hierarchy.levels[draggedType.levelIndex - 1].name}" level.`
+    return `${parent.key} is on the "${hierarchy.levels[parentType.levelIndex].name}" level. A ${draggedType.type.name}'s parent must be on the "${hierarchy.levels[draggedType.levelIndex - 1].name}" level.`
   }
   return null
 }

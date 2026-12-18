@@ -31,6 +31,7 @@ export default function CellDisplay({
 }: CellDisplayProps) {
   const key = cellKey(row.id, column)
   const saving = useListStore(store, (s) => s.savingCells.has(key))
+  const readOnly = useListStore(store, (s) => s.readOnly)
   const header = LIST_COLUMNS[column].header.toLowerCase()
   const classes = ['list-cell__display', row.isContext ? 'is-context' : '', className].filter(Boolean).join(' ')
   return (
@@ -41,7 +42,7 @@ export default function CellDisplay({
       data-cell-key={key}
       aria-label={`Edit ${header} for ${row.code}, currently ${valueText}`}
       title={title}
-      disabled={saving || disabled}
+      disabled={saving || disabled || readOnly}
       onClick={() => store.get().actions.startEdit(row.id, column)}
     >
       {children}

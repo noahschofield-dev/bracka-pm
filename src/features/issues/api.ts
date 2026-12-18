@@ -1,8 +1,17 @@
-import type { BulkIssueUpdate, Issue, IssueUpdate, MoveIssueBody, NewIssue } from '../../../shared/issue.ts'
+import type {
+  BulkIssueUpdate,
+  Issue,
+  IssueUpdate,
+  MoveIssueBody,
+  MoveToProjectBody,
+  MoveToProjectResult,
+  NewIssue,
+} from '../../../shared/issue.ts'
 import { apiRequest } from '../../lib/api'
 
-export async function listIssues(): Promise<Issue[]> {
-  return (await apiRequest<{ issues: Issue[] }>('/api/issues')).issues
+/** One project's issues, in rank order. */
+export async function listIssues(projectId: string): Promise<Issue[]> {
+  return (await apiRequest<{ issues: Issue[] }>(`/api/issues?projectId=${encodeURIComponent(projectId)}`)).issues
 }
 
 export async function createIssue(input: NewIssue): Promise<Issue> {
@@ -24,6 +33,11 @@ export async function listLabels(): Promise<string[]> {
 export async function moveIssue(id: string, body: MoveIssueBody): Promise<Issue> {
   return (await apiRequest<{ issue: Issue }>(`/api/issues/${id}/move`, { method: 'POST', body: JSON.stringify(body) }))
     .issue
+}
+
+/** Moves an issue and all its descendants to another project. */
+export async function moveIssueToProject(id: string, body: MoveToProjectBody): Promise<MoveToProjectResult> {
+  return apiRequest<MoveToProjectResult>(`/api/issues/${id}/move-to-project`, { method: 'POST', body: JSON.stringify(body) })
 }
 
 /** Changes several issues at once, all or nothing. Returns the changed issues in rank order. */

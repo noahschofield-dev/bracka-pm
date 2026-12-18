@@ -1,6 +1,7 @@
 // Synthetic hierarchy, users and issues for web tests.
 import type { Hierarchy, IssueType } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
+import type { Project } from '../../shared/project.ts'
 import type { UserSummary } from '../../shared/user.ts'
 
 const type = (id: string, levelId: string, name: string, position: number, isDefault = false): IssueType => ({
@@ -31,12 +32,39 @@ export const ada: UserSummary = { id: 'u-ada', name: 'Ada Lovelace', email: 'ada
 export const bob: UserSummary = { id: 'u-bob', name: 'Bob Byron', email: 'bob@example.com' }
 export const users = [ada, bob]
 
+const projectDefaults = { description: null, icon: 'folder', archivedAt: null, previousKeys: [] as string[] } as const
+
+/** A synthetic default project (key BRK). */
+export const project: Project = {
+  id: 'p-brk',
+  name: 'Bracka',
+  key: 'BRK',
+  color: '#4f46e5',
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
+  ...projectDefaults,
+}
+
+/** A second synthetic project (key OPS). */
+export const otherProject: Project = {
+  id: 'p-ops',
+  name: 'Operations',
+  key: 'OPS',
+  color: '#16a34a',
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
+  ...projectDefaults,
+}
+
 let counter = 0
+/** The key is built from the number unless `key` is given, so `makeIssue({ number: 7 })` is BRK-7. */
 export function makeIssue(overrides: Partial<Issue> = {}): Issue {
   counter += 1
+  const number = overrides.number ?? counter
   return {
     id: `i-${counter}`,
-    number: counter,
+    projectId: 'p-brk',
+    number,
     title: `Issue ${counter}`,
     description: null,
     descriptionFormat: 'text',
@@ -55,5 +83,6 @@ export function makeIssue(overrides: Partial<Issue> = {}): Issue {
     createdAt: '2026-12-01T10:00:00.000Z',
     updatedAt: '2026-12-02T10:00:00.000Z',
     ...overrides,
+    key: overrides.key ?? `BRK-${number}`,
   }
 }

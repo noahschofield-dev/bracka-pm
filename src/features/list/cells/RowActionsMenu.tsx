@@ -23,6 +23,7 @@ function IssueActions({ row, store }: IssueCellProps) {
   const hierarchyLoaded = useListStore(store, (s) => s.hierarchy !== null)
   const sortActive = useListStore(store, (s) => s.sortActive)
   const moving = useListStore(store, (s) => s.moving)
+  const readOnly = useListStore(store, (s) => s.readOnly)
   const hasPrevious = useListStore(store, (s) => s.neighbours.get(row.id)?.previousId != null)
   const hasNext = useListStore(store, (s) => s.neighbours.get(row.id)?.nextId != null)
 
@@ -54,6 +55,12 @@ function IssueActions({ row, store }: IssueCellProps) {
     title: topLevel ? 'Top-level issues have no parent' : hierarchyLoaded ? undefined : "Issue types couldn't be loaded",
     onSelect: () => actions.openMoveTo(row.id),
   })
+  items.push({
+    id: 'move-to-project',
+    label: 'Move to another project…',
+    disabled: moving,
+    onSelect: () => actions.openMoveToProject(row.id),
+  })
 
   function close(returnFocus: boolean) {
     setOpen(false)
@@ -71,6 +78,7 @@ function IssueActions({ row, store }: IssueCellProps) {
         aria-label={`Actions for ${row.code}`}
         aria-haspopup="menu"
         aria-expanded={open}
+        disabled={readOnly}
         onClick={() => setOpen((current) => !current)}
       >
         <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />

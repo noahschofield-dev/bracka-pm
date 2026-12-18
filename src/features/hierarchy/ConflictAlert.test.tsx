@@ -6,8 +6,8 @@ import ConflictAlert from './ConflictAlert'
 const conflicts = {
   count: 53,
   issues: [
-    { id: 'a', number: 4, title: 'Fix login' },
-    { id: 'b', number: 9, title: 'Add search' },
+    { id: 'a', key: 'BRK-4', number: 4, title: 'Fix login' },
+    { id: 'b', key: 'BRK-9', number: 9, title: 'Add search' },
   ],
 }
 

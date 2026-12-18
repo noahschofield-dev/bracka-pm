@@ -3,7 +3,7 @@ import PageButton from '../../components/Buttons/PageButton'
 import FormField from '../../components/FormField/FormField'
 import Modal from '../../components/Modal/Modal'
 import type { Hierarchy } from '../../../shared/hierarchy.ts'
-import { issueKey, type Issue } from '../../../shared/issue.ts'
+import type { Issue } from '../../../shared/issue.ts'
 import { ParentPicker } from '../issues/fields'
 import { parentOptions } from '../issues/issueForm'
 
@@ -39,7 +39,7 @@ export default function MoveIssueModal({ open, issue, issues, hierarchy, onClose
     () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId) : []),
     [issue, issues, hierarchy],
   )
-  const code = issue ? issueKey(issue.number) : ''
+  const code = issue ? issue.key : ''
   const unchanged = parentId === (issue?.parentId ?? null)
 
   async function onSubmit(e: FormEvent) {

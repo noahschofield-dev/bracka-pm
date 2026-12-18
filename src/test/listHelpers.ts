@@ -20,6 +20,7 @@ export function spyActions(): { [K in keyof ListCellActions]: ReturnType<typeof 
     submitQuickAdd: vi.fn(async () => {}),
     moveStep: vi.fn(),
     openMoveTo: vi.fn(),
+    openMoveToProject: vi.fn(),
     addChild: vi.fn(),
     showError: vi.fn(),
   } as never
@@ -44,6 +45,7 @@ export function makeStore(issues: Issue[], overrides: Partial<ListCellState> = {
     savingCells: new Set(),
     quickAdd: null,
     sortActive: false,
+    readOnly: false,
     moving: false,
     neighbours: siblingNeighbours(rows),
     actions,

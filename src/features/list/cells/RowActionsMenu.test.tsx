@@ -27,7 +27,13 @@ describe('RowActionsMenu', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false')
     await openMenu()
     expect(button).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Add child issue', 'Move up', 'Move down', 'Move to…'])
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Add child issue',
+      'Move up',
+      'Move down',
+      'Move to…',
+      'Move to another project…',
+    ])
     expect(item('Add child issue')).toHaveFocus()
   })
 
@@ -103,13 +109,13 @@ describe('RowActionsMenu', () => {
     const menu = await openMenu()
     expect(item('Add child issue')).toHaveFocus()
     fireEvent.keyDown(menu, { key: 'ArrowUp' })
-    expect(item('Move to…')).toHaveFocus()
+    expect(item('Move to another project…')).toHaveFocus()
     fireEvent.keyDown(menu, { key: 'ArrowDown' })
     expect(item('Add child issue')).toHaveFocus()
     fireEvent.keyDown(menu, { key: 'ArrowDown' })
     expect(item('Move up')).toHaveFocus()
     fireEvent.keyDown(menu, { key: 'End' })
-    expect(item('Move to…')).toHaveFocus()
+    expect(item('Move to another project…')).toHaveFocus()
     fireEvent.keyDown(menu, { key: 'Home' })
     expect(item('Add child issue')).toHaveFocus()
   })

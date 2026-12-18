@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
@@ -7,7 +8,8 @@ import * as hierarchyApi from '../features/hierarchy/api'
 import * as api from '../features/issues/api'
 import * as usersApi from '../features/users/api'
 import { ApiError } from '../lib/api'
-import { bob, hierarchy, makeIssue, users } from '../test/fixtures'
+import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
+import { bob, hierarchy, makeIssue, project, users } from '../test/fixtures'
 import { fakeTree } from '../test/fakeListTreeControls'
 import ListPage from './ListPage'
 
@@ -41,7 +43,17 @@ function Location() {
   )
 }
 
-const expandedKey = 'bracka.list.expanded.u-ada'
+// ListPage lives inside a ProjectRoute, so the tests give it the same two contexts.
+const projectsState = { projects: [project], loading: false, error: null, reload: async () => {}, upsertProject: () => {} }
+function WithProject({ children }: { children: ReactNode }) {
+  return (
+    <ProjectsContext.Provider value={projectsState}>
+      <CurrentProjectContext.Provider value={project}>{children}</CurrentProjectContext.Provider>
+    </ProjectsContext.Provider>
+  )
+}
+
+const expandedKey = 'bracka.list.expanded.u-ada.p-brk'
 const columnsKey = 'bracka.list.columns.u-ada'
 const tb = (name: string) => within(screen.getByRole('search', { name: 'Search and filter issues' })).getByLabelText(name)
 const row = (id: string) => screen.getByTestId(`row-${id}`)
@@ -56,7 +68,7 @@ async function renderPage(path = '/list', issues: Issue[] = ALL, expanded?: stri
   if (expanded) localStorage.setItem(expandedKey, JSON.stringify(expanded))
   const utils = render(
     <MemoryRouter initialEntries={[path]}>
-      <ListPage />
+      <WithProject><ListPage /></WithProject>
       <Location />
     </MemoryRouter>,
   )
@@ -84,14 +96,14 @@ afterEach(() => vi.useRealTimers())
 describe('ListPage: loading, errors, empty', () => {
   it('E81: shows Loading… while the issues load', async () => {
     vi.mocked(api.listIssues).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter><ListPage /></MemoryRouter>)
+    render(<MemoryRouter><WithProject><ListPage /></WithProject></MemoryRouter>)
     expect(screen.getByText('Loading…')).toBeInTheDocument()
     expect(screen.getAllByRole('status').some((el) => el.textContent === 'Loading…')).toBe(true)
   })
 
   it('E82: a load failure shows the alert, and Try again reloads once', async () => {
     vi.mocked(api.listIssues).mockRejectedValueOnce(new Error('boom')).mockResolvedValue(ALL)
-    render(<MemoryRouter><ListPage /></MemoryRouter>)
+    render(<MemoryRouter><WithProject><ListPage /></WithProject></MemoryRouter>)
     expect(await screen.findByText('Could not load issues: boom')).toBeInTheDocument()
     expect(screen.getByText('Could not load issues: boom').closest('[role="alert"]')).not.toBeNull()
     expect(api.listIssues).toHaveBeenCalledTimes(1)
@@ -129,7 +141,7 @@ describe('ListPage: loading, errors, empty', () => {
     vi.mocked(api.createIssue).mockResolvedValue(mk('n1', 20, { title: 'Top level add' }))
     await userEvent.click(screen.getByRole('button', { name: 'Add top-level issue' }))
     await userEvent.type(screen.getByRole('textbox', { name: 'Summary of the new top-level issue' }), 'Top level add{Enter}')
-    expect(api.createIssue).toHaveBeenCalledWith({ title: 'Top level add' })
+    expect(api.createIssue).toHaveBeenCalledWith({ projectId: 'p-brk', title: 'Top level add' })
   })
 })
 
@@ -446,7 +458,7 @@ describe('ListPage: quick add', () => {
     expect(input).toHaveFocus()
     await userEvent.type(input, 'Write docs{Enter}')
     expect(api.createIssue).toHaveBeenCalledTimes(1)
-    expect(api.createIssue).toHaveBeenCalledWith({ title: 'Write docs', parentId: 's1' })
+    expect(api.createIssue).toHaveBeenCalledWith({ projectId: 'p-brk', title: 'Write docs', parentId: 's1' })
     await waitFor(() => expect(status()).toContain('BRK-20 created.'))
     expect(queryRow('new1')).not.toBeNull()
     const again = screen.getByRole('textbox', { name: 'Summary of the new issue under BRK-3' })
@@ -459,7 +471,7 @@ describe('ListPage: quick add', () => {
     vi.mocked(api.createIssue).mockResolvedValue(created({ parentId: null, typeId: 't-task', title: 'Top' }))
     await userEvent.click(screen.getByRole('button', { name: 'Add top-level issue' }))
     await userEvent.type(screen.getByRole('textbox', { name: 'Summary of the new top-level issue' }), 'Top{Enter}')
-    expect(api.createIssue).toHaveBeenCalledWith({ title: 'Top' })
+    expect(api.createIssue).toHaveBeenCalledWith({ projectId: 'p-brk', title: 'Top' })
   })
 
   it('E63: Enter on blank or whitespace sends nothing; a double Enter sends one request', async () => {
