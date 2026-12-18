@@ -2,3 +2,4 @@
 export * from './auth-schema.ts'
 export * from './hierarchy-schema.ts'
 export * from './issue-schema.ts'
+export * from './label-schema.ts'

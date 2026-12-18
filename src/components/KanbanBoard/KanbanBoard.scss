@@ -211,3 +211,34 @@ body > .e-card.e-cloned-card,
     gap: $space-1;
   }
 }
+
+// Card extras: priority, due date and assignee.
+.issue-card {
+  &__due {
+    white-space: nowrap;
+
+    &.is-overdue {
+      color: $color-error;
+      font-weight: 600;
+    }
+  }
+
+  &__footer {
+    flex-wrap: wrap;
+  }
+
+  &__meta {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+}
+
+// Swimlane headers, scoped like the rest of the board overrides.
+.kanban-board .e-kanban .e-swimlane-header .e-swimlane-header-toolbar,
+.kanban-board .e-kanban .e-swimlane-row .e-swimlane-text {
+  font-family: $font-family-base;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: $color-ink;
+  overflow-wrap: anywhere;
+}

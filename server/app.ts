@@ -2,6 +2,8 @@ import { Hono } from 'hono'
 import { auth } from './auth.ts'
 import { hierarchyRoutes } from './routes/hierarchy.ts'
 import { issuesRoutes } from './routes/issues.ts'
+import { labelsRoutes } from './routes/labels.ts'
+import { usersRoutes } from './routes/users.ts'
 
 /**
  * The API as a Hono app, without starting a server. `server/index.ts` serves it;
@@ -14,6 +16,8 @@ app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
 
 app.route('/api/hierarchy', hierarchyRoutes)
 app.route('/api/issues', issuesRoutes)
+app.route('/api/users', usersRoutes)
+app.route('/api/labels', labelsRoutes)
 
 app.get('/api/health', (c) => c.json({ ok: true }))
 

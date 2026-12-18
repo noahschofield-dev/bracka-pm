@@ -5,16 +5,16 @@ import {
   KanbanComponent,
   type ActionEventArgs,
   type CardClickEventArgs,
+  type HeaderArgs,
+  type SwimlaneSettingsModel,
 } from '@syncfusion/ej2-react-kanban'
 import '@syncfusion/ej2-material3-theme/styles/kanban/index.css'
-import {
-  ISSUE_STATUS_LABELS,
-  ISSUE_STATUSES,
-  issueKey,
-  type Issue,
-  type IssueStatus,
-} from '../../../shared/issue.ts'
-import type { Hierarchy, IssueType } from '../../../shared/hierarchy.ts'
+import { todayDateOnly } from '../../../shared/dates.ts'
+import { ISSUE_STATUS_LABELS, ISSUE_STATUSES, type Issue, type IssueStatus } from '../../../shared/issue.ts'
+import type { Hierarchy } from '../../../shared/hierarchy.ts'
+import type { UserSummary } from '../../../shared/user.ts'
+import { UNASSIGNED_KEY } from './assignee'
+import { buildCardRecords } from './cardRecords'
 import IssueCard, { type CardRecord } from './IssueCard'
 import './KanbanBoard.scss'
 
@@ -22,34 +22,37 @@ interface KanbanBoardProps {
   issues: Issue[]
   /** The issue types, for card icons. Null when it couldn't be loaded (cards then show no icon). */
   hierarchy: Hierarchy | null
+  /** For assignee names and initials. Null when the people couldn't be loaded. */
+  users: UserSummary[] | null
+  /** 'assignee' shows one swimlane per assignee. */
+  groupBy: 'none' | 'assignee'
   /** Called after the user drags a card into another column. */
   onMoveIssue: (issueId: string, status: IssueStatus) => void
   /** Called when a card is clicked. */
   onOpenIssue: (issueId: string) => void
 }
 
-export default function KanbanBoard({ issues, hierarchy, onMoveIssue, onOpenIssue }: KanbanBoardProps) {
-  const cards = useMemo<CardRecord[]>(() => {
-    const typesById = new Map<string, IssueType>(
-      (hierarchy?.levels ?? []).flatMap((level) => level.types.map((type) => [type.id, type] as const)),
-    )
-    const numbersById = new Map(issues.map((i) => [i.id, i.number]))
-    return issues.map((i) => {
-      const type = typesById.get(i.typeId)
-      const parentNumber = i.parentId ? numbersById.get(i.parentId) : undefined
-      return {
-        id: i.id,
-        code: issueKey(i.number),
-        title: i.title,
-        description: i.description,
-        status: i.status,
-        typeName: type?.name ?? null,
-        typeIcon: type?.icon ?? null,
-        typeColor: type?.color ?? null,
-        parentCode: parentNumber === undefined ? null : issueKey(parentNumber),
-      }
-    })
-  }, [issues, hierarchy])
+/** Lanes sorted by name (case-insensitive), with Unassigned last. */
+function sortLanes(lanes: HeaderArgs[]): HeaderArgs[] {
+  const rank = (lane: HeaderArgs) => (lane.keyField === UNASSIGNED_KEY ? 1 : 0)
+  return [...lanes].sort(
+    (a, b) => rank(a) - rank(b) || a.textField.toLowerCase().localeCompare(b.textField.toLowerCase()),
+  )
+}
+
+const SWIMLANES: SwimlaneSettingsModel = {
+  keyField: 'assigneeKey',
+  textField: 'assigneeName',
+  allowDragAndDrop: false, // dragging a card between lanes must never reassign it
+  showEmptyRow: false,
+  sortComparer: sortLanes,
+}
+
+export default function KanbanBoard({ issues, hierarchy, users, groupBy, onMoveIssue, onOpenIssue }: KanbanBoardProps) {
+  const cards = useMemo<CardRecord[]>(
+    () => buildCardRecords(issues, hierarchy, users, todayDateOnly()),
+    [issues, hierarchy, users],
+  )
 
   const counts = useMemo(() => {
     const result: Record<IssueStatus, number> = { todo: 0, in_progress: 0, done: 0 }
@@ -66,6 +69,14 @@ export default function KanbanBoard({ issues, hierarchy, onMoveIssue, onOpenIssu
     countsRef.current = counts
     boardRef.current?.refresh()
   }, [counts])
+
+  // Syncfusion may not redraw when swimlanes are switched on or off, so refresh after the change.
+  const groupByRef = useRef(groupBy)
+  useEffect(() => {
+    if (groupByRef.current === groupBy) return
+    groupByRef.current = groupBy
+    boardRef.current?.refresh()
+  }, [groupBy])
 
   function onActionComplete(args: ActionEventArgs) {
     // Fired after a card is dropped in a different column.
@@ -91,6 +102,7 @@ export default function KanbanBoard({ issues, hierarchy, onMoveIssue, onOpenIssu
         keyField="status"
         dataSource={cards}
         height="100%"
+        {...(groupBy === 'assignee' ? { swimlaneSettings: SWIMLANES } : {})}
         cardSettings={{ headerField: 'id', contentField: 'title', template: IssueCard }}
         actionComplete={onActionComplete}
         cardClick={onCardClick}

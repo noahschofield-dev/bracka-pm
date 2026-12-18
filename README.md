@@ -14,6 +14,9 @@ email/password authentication, and Postgres running in Docker.
 | Frontend | React 19, TypeScript, Vite, React Router, SCSS |
 | UI components | Syncfusion (Community License), Material 3 theme; own app shell components (see "UI components") |
 | Issue board | Syncfusion Kanban (`@syncfusion/ej2-react-kanban`), restyled to match the app |
+| Pickers and dates | Syncfusion DropDownList, ComboBox, MultiSelect and DatePicker (`@syncfusion/ej2-react-dropdowns`, `@syncfusion/ej2-react-calendars`) |
+| Rich text | Syncfusion RichTextEditor (`@syncfusion/ej2-react-richtexteditor`), lazy-loaded |
+| HTML sanitizing | `sanitize-html` (server only) |
 | Icons | [Phosphor](https://phosphoricons.com) (`@phosphor-icons/react`) |
 | API | Node 22+, [Hono](https://hono.dev), run with `tsx` |
 | Auth | [Better Auth](https://better-auth.com) (email + password, cookie sessions) |
@@ -85,7 +88,7 @@ volume, so otherwise the app fails with `password authentication failed for user
 .
 ├── docker-compose.yml        Postgres service (host port 5433)
 ├── drizzle.config.ts         drizzle-kit config (schema + migrations paths)
-├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts, hierarchy.ts, rank.ts, api.ts)
+├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts, hierarchy.ts, rank.ts, api.ts, richText.ts, dates.ts, user.ts, rollup.ts)
 ├── eslint.config.js          Browser rules for src/, Node rules for server/
 ├── vitest.config.ts          Test projects: web (jsdom), shared, server (test database)
 ├── CLAUDE.md                 Rules for AI assistants
@@ -98,6 +101,9 @@ volume, so otherwise the app fails with `password authentication failed for user
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
 │   ├── routes/issues.ts      Issues API (list, create, update, move, children, ancestors)
 │   ├── routes/hierarchy.ts   Issue hierarchy API (levels and issue types)
+│   ├── routes/users.ts       GET /api/users (id, name, email for the assignee and reporter pickers)
+│   ├── routes/labels.ts      GET /api/labels (every label used so far)
+│   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels)
 │   ├── hierarchy/            rules.ts (the one place hierarchy rules live), queries.ts (roll-ups, ancestors), defaults.ts (default hierarchy)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
@@ -106,6 +112,7 @@ volume, so otherwise the app fails with `password authentication failed for user
 │       ├── schema.ts         Schema entry point: re-exports every table file
 │       ├── issue-schema.ts   The `issue` table
 │       ├── hierarchy-schema.ts   The `hierarchy_level` and `issue_type` tables
+│       ├── label-schema.ts   The `label` and `issue_label` tables
 │       ├── auth-schema.ts    GENERATED auth tables (user, session, account, verification)
 │       └── migrations/       SQL migrations (commit these)
 └── src/                      React frontend
@@ -115,7 +122,10 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── lib/api.ts            apiRequest + ApiError (keeps the `field` and `conflicts` of an error body)
     ├── auth/ProtectedRoute.tsx   Redirects to /login when signed out
     ├── hooks/useModalFocus.ts    Focus handling for Modal and SidePanel
-    ├── features/issues/      api.ts (fetch helpers), CreateIssueModal (create form), IssueDetailsPanel
+    ├── hooks/useKeyboardShortcut.ts   Single-key shortcuts that ignore typing in fields (the C shortcut)
+    ├── features/issues/      api.ts, useIssues (state, optimistic updates), CreateIssueModal, IssueDetailsPanel, RichTextView, EditableText
+    ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported)
+    ├── features/users/       api.ts (GET /api/users)
     ├── features/hierarchy/   Issue hierarchy settings: HierarchyEditor, LevelModal, IssueTypeModal, ConflictAlert, IssueTypeIcon
     ├── components/
     │   ├── Layout/           Signed-in frame: Header + SideNav + routed page
@@ -126,6 +136,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── Modal/            Centered dialog over a dimmed page
     │   ├── SidePanel/        Docked right panel that squeezes the page
     │   ├── FormField/        Label + error wrapper and the `.form-control` input style
+    │   ├── UserAvatar/       Circle with a user's initials
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides and card template
     ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, IssueHierarchyPage
     ├── test/setup.ts         Testing Library setup for frontend tests
@@ -267,22 +278,43 @@ The **Board** page (`/boards`, "BOARDS" in the side nav) shows issues as cards i
 To do, In progress and Done. Issues live in Postgres; all signed-in users see the same board.
 
 **Using it**
-- **Create issue** (top right) opens a centered dialog (`Modal`): title (required), description,
-  status. The new card appears in its column immediately.
+- **Create issue** (top right, or press **C** on the Board page when you aren't typing in a
+  field) opens a centered dialog with: Type (grouped by level), Summary (required), Description
+  (rich text), Parent (only issues on the level above the chosen type), Assignee, Reporter
+  (defaults to you), Priority (default Medium), Start date, Due date, Labels (type a new label and
+  press Enter) and Estimate (0 to 9999). "Assign to me" sits under the Assignee and Reporter
+  fields. Errors show under the field they belong to. New issues start in "To do".
+  - **Create another** (checkbox in the footer) keeps the dialog open after a create and keeps the
+    Type, Parent and Assignee, so you can add several similar issues quickly.
+  - **Ctrl/Cmd+Enter** submits from anywhere in the form.
+  - Closing the dialog (Cancel, X, Escape or a click outside) after typing asks "Discard this
+    issue?" first. Escape with a picker's list open only closes the list.
+- **Add child issue** (in a card's details panel) opens the dialog with the parent preset and the
+  Type limited to the level below it. It isn't offered on the bottom level.
 - **Click a card** to open its details in a docked `SidePanel` next to the board (the board
-  squeezes to fit). Clicking another card switches it; the X or Escape closes it. Read-only for now.
+  squeezes to fit). Clicking another card switches it; the X or Escape closes it. **Every field
+  is edited in place** and saved as soon as you change it (the new value shows at once; if the
+  server refuses it, the old value comes back and the message shows under the field). The panel
+  also has a breadcrumb of the issue's parents, the description (with Edit, Save and Cancel; Save
+  is explicit because the editor's toolbar moves focus), and, for issues with children, a list of
+  children with "<done> of <total> done", a progress bar and the estimate sum.
 - **Drag a card** to another column to change its status. The change is saved right away. If
   saving fails, an error banner appears and the board reloads from the server.
-- Cards show the issue number (`BRK-<number>`) and "Unassigned" with a profile icon. There are
-  no assignees yet. Each card also shows its **type icon** (accessible name = the type name)
-  before the key, and, when the issue has a parent, the parent's key (for example `BRK-3`) above
-  the title. If the issue types fail to load, the board still works, cards just show no icon, and
-  a banner says "Could not load issue types".
-- Not built yet: editing or deleting issues, reordering cards on the board (the order comes from
-  `rank`, but dragging only changes status), assignees, choosing a type or parent in the Create
-  dialog (new issues get the default type; use the API for now).
+- Cards show the type icon (accessible name = the type name), the issue number
+  (`BRK-<number>`), a **priority icon** (every card, including Medium), the **due date** when
+  one is set (red, and read as "overdue", when it's in the past and the issue isn't Done), and
+  the **assignee's initials** in a circle (or "Unassigned" with a profile icon). A card whose
+  issue has a parent also shows the parent's key above the title. If the issue types or people
+  fail to load, the board still works (cards just lose the icons or show "?" for assignees) and a
+  banner says what failed.
+- **Group by assignee** (button in the board header, `aria-pressed`) shows one swimlane per
+  assignee, sorted by name, with "Unassigned" last. It's remembered in `localStorage`
+  (`bracka.board.groupBy`). Dragging a card between lanes is disabled, so dragging never
+  reassigns; dragging between columns inside a lane still changes status.
+- Not built yet: deleting issues, comments, reordering cards on the board (the order comes from
+  `rank`, but dragging only changes status), the List page, bulk edits and board filters.
   Double-clicking a card does nothing on purpose (Syncfusion's built-in edit dialog is disabled
-  because it does not match the app).
+  because it does not match the app). When two people edit the same field, the last write wins.
 
 **Data model** (`server/db/issue-schema.ts`, table `issue`)
 
@@ -291,13 +323,25 @@ To do, In progress and Done. Issues live in Postgres; all signed-in users see th
 | `id` | uuid, primary key |
 | `number` | auto-incrementing, unique. Shown as `BRK-<number>` |
 | `title` | required, max 200 characters |
-| `description` | optional, max 5000 characters |
+| `description` | optional. Plain text (max 5000 characters) or sanitized HTML (max 50,000), see `description_format` |
+| `description_format` | enum `text` / `html` (default `text`): how `description` is stored |
 | `status` | enum `todo` / `in_progress` / `done` (default `todo`) |
 | `type_id` | the issue's type (`issue_type`), required. Its level is the type's level |
 | `parent_id` | optional parent issue, on the level directly above (see "Issue hierarchy") |
 | `rank` | fractional string key, unique. Orders issues (see "Issue hierarchy") |
+| `assignee_id` | optional user id; set to null if that user is deleted |
+| `reporter_id` | user id, defaults to the creator; set to null if that user is deleted |
+| `priority` | enum `highest` / `high` / `medium` / `low` / `lowest` (default `medium`) |
+| `start_date`, `due_date` | optional `date` (no time zone). A check constraint keeps the due date from being before the start date |
+| `estimate` | optional whole number 0 to 9999 (check constraint) |
 | `created_by` | user id; set to null if that user is deleted |
 | `created_at`, `updated_at` | `timestamptz` (timezone-aware, so database and server times agree) |
+
+Labels live in two tables (`server/db/label-schema.ts`): `label` (`id`, `name` = the first spelling used,
+`name_key` = lower-cased and unique, `created_at`) and `issue_label` (`issue_id`, `label_id`, both cascade,
+primary key on the pair). Labels are trimmed, whitespace is collapsed, matching ignores case
+("frontend" reuses "Frontend"), an issue has at most 20, and labels are never deleted (there is no
+label management yet).
 
 Statuses and the `Issue` type live in `shared/issue.ts`, imported by both the API and the
 frontend. To add a status, add it there, run `npm run db:generate` + `npm run db:migrate`,
@@ -307,20 +351,54 @@ and it appears as a new column automatically.
 
 | Method and path | Body | Result |
 |---|---|---|
-| `GET /api/issues` | none | `{ issues: Issue[] }` in rank order (the same as oldest first until something is moved). Each issue has `typeId`, `parentId`, `rank` and `rollup` |
-| `POST /api/issues` | `{ title, description?, status?, typeId?, parentId? }` | `201 { issue }`; `400 { error, field? }` if invalid. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
-| `PATCH /api/issues/:id` | any of `{ title, description, status, typeId, parentId }` (`parentId: null` removes the parent) | `{ issue }`; `404` if not found; `400` if empty/invalid or a hierarchy rule refuses it |
+| `GET /api/issues` | none | `{ issues: Issue[] }` in rank order (the same as oldest first until something is moved). Each issue has `typeId`, `parentId`, `rank`, `rollup` and the fields below |
+| `POST /api/issues` | `{ title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
+| `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid or a hierarchy rule refuses it |
 | `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`) | `{ issue }`. Re-parents and/or places the issue next to a sibling |
+| `GET /api/users` | none | `{ users: [{ id, name, email }] }` for every registered user, sorted by name. Only those three fields are returned. Registration is open, so any signed-in user can see every user's email; revisit this with organizations and roles |
+| `GET /api/labels` | none | `{ labels: string[] }`, every label used so far, sorted case-insensitively |
 | `GET /api/issues/:id/children` | none | `{ issues }`: direct children in rank order |
 | `GET /api/issues/:id/ancestors` | none | `{ issues }`: the parent chain, root first, without the issue itself |
+
+**Fields.** `descriptionFormat` is `text` (default) or `html`. `priority` defaults to `medium`.
+`assigneeId` and `reporterId` must be user ids (`"User not found"` otherwise); `reporterId` defaults
+to the caller. Dates are `YYYY-MM-DD`. `estimate` is a whole number 0 to 9999. `labels` is a list of
+at most 20 names of 1 to 50 characters. `title` is 1 to 200 characters. `Issue` now includes
+`descriptionFormat`, `assigneeId`, `reporterId`, `priority`, `startDate`, `dueDate`, `estimate` and
+`labels`, and `rollup` is `{ done, total, estimate }`.
+
+**Rich text descriptions.** With `descriptionFormat: 'html'` the server sanitizes the HTML with
+`sanitize-html` (`server/issues/description.ts`) before storing it. Allowed: paragraphs, line breaks,
+bold, italic, underline, strike-through, inline code, code blocks, block quotes, bulleted and
+numbered lists, headings 2 to 4 (`h1` becomes `h2`, `h5` and `h6` become `h4`), links (`http`, `https`
+and `mailto` only; always `target="_blank"` with `rel="noopener noreferrer nofollow"`) and horizontal
+rules. Everything else (images, tables, colors, fonts, `class`, `style`, scripts, event handlers) is
+removed, and scripts, styles, frames, SVG and math are removed with their content. HTML with no
+visible text is stored as no description. The frontend shows HTML through `RichTextView`, which
+re-builds only the allowed elements as React elements (it never uses `dangerouslySetInnerHTML`).
+Descriptions written before this feature stay `text` and show as escaped plain text; nothing was
+rewritten.
+
+**Dates** are date only (`YYYY-MM-DD`, Postgres `date`). Never use `toISOString()` for them (it
+shifts the day in other time zones); use `shared/dates.ts`.
 
 Error bodies are `{ error }`, plus `field` (the request field it is about) for validation and rule
 errors, plus `conflicts` (`{ count, issues: [{ id, number, title }] }`, at most 50 listed) when
 issues are in the way of a hierarchy change.
 
 **How the board is built** (`components/KanbanBoard`, `pages/BoardPage.tsx`)
-- `BoardPage` loads issues and owns the state; `KanbanBoard` just renders them and reports
-  drops through `onMoveIssue`.
+- `BoardPage` loads the hierarchy, people and labels and uses the `useIssues` hook for the issues.
+  `useIssues` applies an edit to its state at once, saves it, swaps in the server's copy, and on a
+  failure puts back only the fields that edit changed (so a concurrent edit to another field
+  survives) and rethrows. `KanbanBoard` just renders the issues and reports drops through
+  `onMoveIssue`.
+- `buildCardRecords` (`components/KanbanBoard/cardRecords.ts`) turns issues into the card records
+  (assignee, priority, due date, overdue flag). The details panel's roll-ups come from
+  `computeRollups` (`shared/rollup.ts`), so they update the moment something changes.
+- Every Syncfusion picker and the rich text editor sits behind `src/features/issues/fields/`
+  (`TypeSelect`, `ParentPicker`, `UserPicker`, `OptionSelect`, `DateInput`, `LabelsInput`,
+  `DescriptionEditor`). The dialog and panel import only from that folder, and web tests replace it
+  with native-input fakes (`src/test/fakeFields.tsx`).
 - Card contents and column headers use our own templates. All Syncfusion styling is overridden
   in `KanbanBoard.scss`, scoped under `.kanban-board`. Syncfusion's theme uses long selectors, so
   the overrides repeat that chain instead of using `!important`.
@@ -331,9 +409,10 @@ issues are in the way of a hierarchy change.
     calls `refresh()` when the per-column counts change (and the header reads counts from a ref).
   - The board needs a fixed-height parent (the Layout's content area provides one).
 
-**Adding swimlanes later:** once issues have an assignee (or other grouping field), add
-`swimlaneSettings={{ keyField: 'assignee' }}` to `KanbanComponent` and include that field in the
-card records. Not enabled now because every issue is "Unassigned".
+**Swimlanes.** The "Group by assignee" button sets `groupBy="assignee"` on `KanbanBoard`, which then
+passes `swimlaneSettings` (`keyField: 'assigneeKey'`, `textField: 'assigneeName'`, drag between lanes
+off, empty lanes hidden, lanes sorted by name with Unassigned last) to the Syncfusion Kanban and
+calls `refresh()` after the change. When it's off no `swimlaneSettings` is passed.
 
 **Note:** issues are not yet scoped to a workspace (see the roadmap below).
 
@@ -384,9 +463,11 @@ The server never rewrites or detaches data to make a change fit; it refuses inst
 order. Always compare ranks by plain code-unit order: SQL `COLLATE "C"` (the exported
 `rankOrder`) and JS `<`, **never** `localeCompare` or the database's default collation.
 
-**Roll-ups.** `rollup` on an issue is `{ done, total }` across all descendants at every depth,
-or `null` for an issue with no children. The issue's own status isn't counted. There is no
-estimate sum yet.
+**Roll-ups.** `rollup` on an issue is `{ done, total, estimate }` across all descendants at every
+depth, or `null` for an issue with no children. `estimate` is the sum of the descendants' estimates
+(`null` when none of them has one). The issue's own status and estimate aren't counted.
+`shared/rollup.ts` (`computeRollups`) applies the same rule on the client; the details panel uses it
+so progress updates the moment something changes. The API's `rollup` stays authoritative.
 
 **Concurrency.** Every hierarchy edit, issue create, type/parent change and move runs in one
 transaction that first takes a Postgres advisory lock (`withHierarchyLock`), so checks and writes
@@ -431,8 +512,16 @@ Google Fonts by the `<link>` tags in `index.html`.
 ## Syncfusion
 
 - The license key is registered in `src/main.tsx` before anything renders.
-- Installed: `@syncfusion/ej2-base`, the Material 3 theme and the Kanban
-  (`@syncfusion/ej2-react-kanban`). Add other component packages as you need them.
+- Installed: `@syncfusion/ej2-base`, the Material 3 theme, the Kanban (`@syncfusion/ej2-react-kanban`),
+  `@syncfusion/ej2-react-dropdowns` (DropDownList, ComboBox, MultiSelect),
+  `@syncfusion/ej2-react-calendars` (DatePicker) and `@syncfusion/ej2-react-richtexteditor`.
+  Add other component packages as you need them. **Keep new Syncfusion packages on the 35.2 line
+  (`~35.2.x`)** so `ej2-base` isn't installed twice (`npm ls @syncfusion/ej2-base` should show one version).
+- The pickers and the rich text editor are only imported inside `src/features/issues/fields/`.
+  Each wrapper imports its theme CSS (`drop-down-list`, `combo-box`, `multi-select`, `datepicker`,
+  `rich-text-editor`) and sets `cssClass="issue-field"`; `fields.scss` restyles them under that class
+  so they match `.form-control`. The editor is lazy-loaded (`lazy(() => import(...))`), so it is a
+  separate chunk that loads when a description is first opened.
 - Use the same theme for every component and import its CSS per component from
   `@syncfusion/ej2-material3-theme`, e.g. `import '@syncfusion/ej2-material3-theme/styles/kanban/index.css'`.
 - Without a license key (for example in a fresh checkout), Syncfusion shows a trial banner at
@@ -469,6 +558,10 @@ const res = await api('/api/issues', { cookie })
 `resetDatabase()` also re-seeds the default hierarchy (Epic > Standard > Sub-task), so every test
 starts with it; `defaultTypeIds()` returns the seeded type ids by name. `server/db/migrations.test.ts`
 applies the migrations to a scratch `*_migration_test` database to check data survives them.
+
+**Syncfusion in web tests.** jsdom can't run the Syncfusion pickers or the editor, so web tests
+mock `src/features/issues/fields` with the native-input fakes in `src/test/fakeFields.tsx`.
+The real wrappers are checked by hand in a browser.
 
 `server/app.ts` holds the Hono app (`server/index.ts` only starts the server), so tests call
 it with `app.request()` and no port is opened. See `server/routes/issues.test.ts` and
@@ -527,6 +620,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Issue hierarchy (phase 2): Jira-style create and edit.** Added assignee, reporter, priority, start and due dates, labels (new tables `label` and `issue_label`), estimate, and rich-text descriptions sanitized on the server (`description_format`). Migrations `0005` and `0006` (`0006` sets the reporter of existing issues to their creator). Added `GET /api/users` and `GET /api/labels`, the estimate sum in roll-ups, a rebuilt create dialog (Create another, the C shortcut, Ctrl/Cmd+Enter, a discard guard, Add child issue), an editable details panel with breadcrumb and child progress, and assignee, priority and due date on board cards with optional assignee swimlanes. New dependencies: `@syncfusion/ej2-react-dropdowns`, `@syncfusion/ej2-react-calendars`, `@syncfusion/ej2-react-richtexteditor`, `sanitize-html` (and `@types/sanitize-html`). Run `npm install` and `npm run db:migrate`.
 - **Issue hierarchy (phase 1):** added customizable hierarchy levels and issue types (tables `hierarchy_level`, `issue_type`), plus `type_id`, `parent_id` and `rank` on issues. Migrations `0002` to `0004` seed Epic > Standard > Sub-task and make every existing issue a Task. Added hierarchy rules enforced on the server, the `/api/hierarchy` API, issue move, children and ancestors endpoints, roll-up counts, an Issue hierarchy settings page (HIERARCHY in the side nav), and type icons and parent keys on board cards. No new dependencies. Run `npm run db:migrate`.
 - **Testing and the development pipeline:** added Vitest with Testing Library (dev dependencies
   `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/dom`,

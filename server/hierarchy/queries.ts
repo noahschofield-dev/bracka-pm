@@ -18,7 +18,7 @@ export type IssueRow = typeof issue.$inferSelect
 export const rankOrder = sql`${issue.rank} collate "C"`
 
 /**
- * Done and total descendant counts (every depth) per issue. Issues without descendants are
+ * Done, total and estimate-sum descendant figures (every depth) per issue. Issues without descendants are
  * missing from the map. `ids` limits the result to those issues.
  */
 export async function getRollups(executor: Executor, ids?: string[]): Promise<Map<string, IssueRollup>> {
@@ -30,16 +30,17 @@ export async function getRollups(executor: Executor, ids?: string[]): Promise<Ma
         sql`, `,
       )})`
     : sql``
-  const result = await executor.execute<{ root: string; total: number; done: number }>(sql`
-    with recursive tree(root, id, status) as (
-      select i.parent_id, i.id, i.status from issue i where i.parent_id is not null ${filter}
+  const result = await executor.execute<{ root: string; total: number; done: number; estimate: number | null }>(sql`
+    with recursive tree(root, id, status, estimate) as (
+      select i.parent_id, i.id, i.status, i.estimate from issue i where i.parent_id is not null ${filter}
       union all
-      select t.root, c.id, c.status from tree t join issue c on c.parent_id = t.id
+      select t.root, c.id, c.status, c.estimate from tree t join issue c on c.parent_id = t.id
     ) cycle id set is_cycle using path
-    select root, count(*)::int as total, (count(*) filter (where status = 'done'))::int as done
+    select root, count(*)::int as total, (count(*) filter (where status = 'done'))::int as done,
+           sum(estimate)::int as estimate
     from tree where not is_cycle group by root
   `)
-  for (const row of result.rows) rollups.set(row.root, { done: row.done, total: row.total })
+  for (const row of result.rows) rollups.set(row.root, { done: row.done, total: row.total, estimate: row.estimate })
   return rollups
 }
 
