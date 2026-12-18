@@ -1,7 +1,10 @@
 import { UserCircleIcon } from '@phosphor-icons/react'
 import type { IssueTypeIconName } from '../../../shared/hierarchy.ts'
-import type { IssueStatus } from '../../../shared/issue.ts'
+import { ISSUE_PRIORITY_LABELS, type IssuePriority, type IssueStatus } from '../../../shared/issue.ts'
 import IssueTypeIcon from '../../features/hierarchy/IssueTypeIcon'
+import PriorityIcon from '../../features/issues/PriorityIcon'
+import { UNASSIGNED_KEY } from './assignee'
+import UserAvatar from '../UserAvatar/UserAvatar'
 
 // The shape Syncfusion works with. `id` is the card's unique field (cardSettings.headerField).
 export interface CardRecord {
@@ -16,6 +19,19 @@ export interface CardRecord {
   typeColor: string | null
   /** The parent's key (e.g. BRK-3), or null when the issue has no parent. */
   parentCode: string | null
+  /** The assignee's user id, or 'unassigned'. Swimlanes group on this. */
+  assigneeKey: string
+  /** The assignee's name, "Unassigned", or "Unknown user". */
+  assigneeName: string
+  /** Initials of a known assignee. Null when unassigned or the user is unknown (the card shows "?"). */
+  assigneeInitials: string | null
+  priority: IssuePriority
+  dueDate: string | null
+  /** Short text such as "Due 17 Dec". */
+  dueLabel: string | null
+  /** Screen reader text such as "Due 17 Dec 2026, overdue". */
+  dueLongLabel: string | null
+  overdue: boolean
 }
 
 /** The card template for the board. */
@@ -34,11 +50,26 @@ export default function IssueCard(card: CardRecord) {
             <IssueTypeIcon icon={card.typeIcon} color={card.typeColor} label={card.typeName ?? undefined} />
           )}
           <span className="issue-card__key">{card.code}</span>
+          <PriorityIcon priority={card.priority} label={`${ISSUE_PRIORITY_LABELS[card.priority]} priority`} />
+          {card.dueLabel && (
+            <span className={`issue-card__due${card.overdue ? ' is-overdue' : ''}`} aria-label={card.dueLongLabel ?? undefined}>
+              {card.dueLabel}
+            </span>
+          )}
         </span>
-        <span className="issue-card__assignee">
-          <UserCircleIcon size={18} />
-          Unassigned
-        </span>
+        {card.assigneeKey !== UNASSIGNED_KEY ? (
+          <UserAvatar
+            name={card.assigneeName}
+            email=""
+            label={`Assignee: ${card.assigneeName}`}
+            text={card.assigneeInitials ?? '?'}
+          />
+        ) : (
+          <span className="issue-card__assignee">
+            <UserCircleIcon size={18} />
+            Unassigned
+          </span>
+        )}
       </div>
     </div>
   )

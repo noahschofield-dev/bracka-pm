@@ -1,0 +1,46 @@
+@use '../../styles/tokens' as *;
+
+.editable-text {
+  min-width: 0;
+
+  &__display {
+    margin: 0;
+    font: inherit;
+  }
+
+  &__button {
+    display: block;
+    width: 100%;
+    padding: $space-1 $space-2;
+    margin: 0 (-$space-2);
+    border: 1px solid transparent;
+    border-radius: $radius-sm;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: text;
+    overflow-wrap: anywhere;
+
+    &:hover:not(:disabled) {
+      background: $color-hover;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $color-primary;
+    }
+
+    &.is-empty {
+      color: $color-text-muted;
+    }
+  }
+
+  &--h3 {
+    margin-bottom: $space-4;
+  }
+
+  &--h3 &__button {
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
+}

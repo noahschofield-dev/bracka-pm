@@ -1,42 +1,328 @@
-import { UserCircleIcon } from '@phosphor-icons/react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import SidePanel from '../../components/SidePanel/SidePanel'
-import { ISSUE_STATUS_LABELS, issueKey, type Issue } from '../../../shared/issue.ts'
+import { typesOnLevelAbove, type Hierarchy } from '../../../shared/hierarchy.ts'
+import {
+  DEFAULT_PRIORITY,
+  ISSUE_PRIORITIES,
+  ISSUE_PRIORITY_LABELS,
+  ISSUE_STATUS_LABELS,
+  ISSUE_STATUSES,
+  ISSUE_TITLE_MAX,
+  issueKey,
+  type Issue,
+  type IssueRollup,
+  type IssueUpdate,
+} from '../../../shared/issue.ts'
+import type { UserSummary } from '../../../shared/user.ts'
+import ChildIssues from './ChildIssues'
+import DescriptionSection from './DescriptionSection'
+import EditableText from './EditableText'
+import { DateInput, LabelsInput, OptionSelect, ParentPicker, TypeSelect, UserPicker } from './fields'
+import IssueBreadcrumb from './IssueBreadcrumb'
+import { ancestorsOf, dateOrderError, parentOptions, parseEstimate } from './issueForm'
+import PriorityIcon from './PriorityIcon'
 import './IssueDetailsPanel.scss'
 
 interface IssueDetailsPanelProps {
   open: boolean
   /** Kept while the panel slides closed so its contents don't disappear mid-animation. */
   issue: Issue | null
+  issues: Issue[]
+  hierarchy: Hierarchy | null
+  /** Null when the people couldn't be loaded. */
+  users: UserSummary[] | null
+  labels: string[]
+  currentUser: UserSummary | null
+  rollups: Map<string, IssueRollup>
   onClose: () => void
+  /** Saves a change. Rejects (with an ApiError for a refusal) when it fails. */
+  onUpdate: (id: string, changes: IssueUpdate) => Promise<Issue>
+  onOpenIssue: (id: string) => void
+  onAddChild: (parentId: string) => void
 }
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-/** Read-only details for one issue, docked beside the board. Editing is not built yet. */
-export default function IssueDetailsPanel({ open, issue, onClose }: IssueDetailsPanelProps) {
+const statusOptions = ISSUE_STATUSES.map((value) => ({ value, label: ISSUE_STATUS_LABELS[value] }))
+const priorityOptions = ISSUE_PRIORITIES.map((value) => ({
+  value,
+  label: ISSUE_PRIORITY_LABELS[value],
+  icon: <PriorityIcon priority={value} />,
+}))
+
+/** Details for one issue, docked beside the board. Every field is edited in place and saved at once. */
+export default function IssueDetailsPanel({
+  open,
+  issue,
+  issues,
+  hierarchy,
+  users,
+  labels,
+  currentUser,
+  rollups,
+  onClose,
+  onUpdate,
+  onOpenIssue,
+  onAddChild,
+}: IssueDetailsPanelProps) {
+  const [saving, setSaving] = useState<Record<string, boolean>>({})
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const issueId = issue?.id ?? null
+
+  // Errors belong to one issue: clear them when another is opened.
+  useEffect(() => {
+    setErrors({})
+  }, [issueId])
+
+  const ancestors = useMemo(() => (issue ? ancestorsOf(issues, issue.id) : []), [issues, issue])
+  const parentChoices = useMemo(
+    () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId) : []),
+    [issues, hierarchy, issue],
+  )
+
+  /** Saves one field. Errors show under that field; the control is disabled meanwhile. */
+  async function save(field: string, changes: IssueUpdate, showError = true) {
+    if (!issue) return
+    setSaving((s) => ({ ...s, [field]: true }))
+    setErrors((e) => {
+      const { [field]: _removed, ...rest } = e
+      void _removed
+      return rest
+    })
+    try {
+      await onUpdate(issue.id, changes)
+    } catch (err) {
+      if (showError) setErrors((e) => ({ ...e, [field]: err instanceof Error ? err.message : 'Could not save' }))
+      throw err
+    } finally {
+      setSaving((s) => ({ ...s, [field]: false }))
+    }
+  }
+
+  /** Same as save, for controls that have no place to show a rejection themselves. */
+  const saveQuietly = (field: string, changes: IssueUpdate) => {
+    void save(field, changes).catch(() => undefined)
+  }
+
+  function saveDate(field: 'startDate' | 'dueDate', value: string | null) {
+    if (!issue) return
+    const start = field === 'startDate' ? value : issue.startDate
+    const due = field === 'dueDate' ? value : issue.dueDate
+    const problem = dateOrderError(start, due)
+    if (problem) {
+      setErrors((e) => ({ ...e, [field]: problem }))
+      return
+    }
+    saveQuietly(field, { [field]: value })
+  }
+
+  const peopleReady = users !== null
+  const userList = users ?? []
+  const topLevel = issue && hierarchy ? typesOnLevelAbove(hierarchy, issue.typeId).length === 0 : false
+
+  const field = (name: string, label: string, control: ReactNode, htmlFor: string) => (
+    <>
+      <dt><label htmlFor={htmlFor}>{label}</label></dt>
+      <dd>
+        {control}
+        {errors[name] && <p className="form-field__error" role="alert">{errors[name]}</p>}
+      </dd>
+    </>
+  )
+
   return (
     <SidePanel open={open} onClose={onClose} title={issue ? issueKey(issue.number) : 'Issue'}>
       {issue && (
-        <div className="issue-details">
-          <h3 className="issue-details__title">{issue.title}</h3>
+        <div className="issue-details" key={issue.id}>
+          <IssueBreadcrumb ancestors={ancestors} hierarchy={hierarchy} onOpenIssue={onOpenIssue} />
+
+          <EditableText
+            id="issue-details-title"
+            label="Summary"
+            displayAs="h3"
+            value={issue.title}
+            maxLength={ISSUE_TITLE_MAX}
+            validate={(v) => (v === '' ? 'Summary is required' : null)}
+            onSave={async (v) => {
+              await save('title', { title: v }, false)
+            }}
+          />
+
           <dl className="issue-details__fields">
-            <dt>Status</dt>
-            <dd>{ISSUE_STATUS_LABELS[issue.status]}</dd>
-            <dt>Assignee</dt>
-            <dd className="issue-details__assignee">
-              <UserCircleIcon size={18} />
-              Unassigned
-            </dd>
+            {hierarchy &&
+              field(
+                'typeId',
+                'Type',
+                <TypeSelect
+                  id="issue-details-type"
+                  hierarchy={hierarchy}
+                  value={issue.typeId}
+                  onChange={(typeId) => saveQuietly('typeId', { typeId })}
+                  disabled={saving.typeId}
+                />,
+                'issue-details-type',
+              )}
+            {field(
+              'status',
+              'Status',
+              <OptionSelect
+                id="issue-details-status"
+                options={statusOptions}
+                value={issue.status}
+                onChange={(status) => saveQuietly('status', { status })}
+                disabled={saving.status}
+              />,
+              'issue-details-status',
+            )}
+            {field(
+              'parentId',
+              'Parent',
+              topLevel ? (
+                <p className="issue-details__muted">Top-level issues have no parent.</p>
+              ) : (
+                <ParentPicker
+                  id="issue-details-parent"
+                  options={parentChoices}
+                  value={issue.parentId}
+                  onChange={(parentId) => saveQuietly('parentId', { parentId })}
+                  disabled={saving.parentId || !hierarchy}
+                />
+              ),
+              'issue-details-parent',
+            )}
+            {field(
+              'assigneeId',
+              'Assignee',
+              <>
+                <UserPicker
+                  id="issue-details-assignee"
+                  users={userList}
+                  value={issue.assigneeId}
+                  onChange={(assigneeId) => saveQuietly('assigneeId', { assigneeId })}
+                  allowClear
+                  placeholder="Unassigned"
+                  disabled={saving.assigneeId || !peopleReady}
+                />
+                {currentUser && peopleReady && issue.assigneeId !== currentUser.id && (
+                  <button
+                    type="button"
+                    className="issue-link-button"
+                    onClick={() => saveQuietly('assigneeId', { assigneeId: currentUser.id })}
+                  >
+                    Assign to me
+                  </button>
+                )}
+              </>,
+              'issue-details-assignee',
+            )}
+            {field(
+              'reporterId',
+              'Reporter',
+              <UserPicker
+                id="issue-details-reporter"
+                users={userList}
+                value={issue.reporterId}
+                onChange={(reporterId) => reporterId && saveQuietly('reporterId', { reporterId })}
+                allowClear={false}
+                placeholder="No reporter"
+                disabled={saving.reporterId || !peopleReady}
+              />,
+              'issue-details-reporter',
+            )}
+            {field(
+              'priority',
+              'Priority',
+              <OptionSelect
+                id="issue-details-priority"
+                options={priorityOptions}
+                value={issue.priority ?? DEFAULT_PRIORITY}
+                onChange={(priority) => saveQuietly('priority', { priority })}
+                disabled={saving.priority}
+              />,
+              'issue-details-priority',
+            )}
+            {field(
+              'startDate',
+              'Start date',
+              <DateInput
+                id="issue-details-start-date"
+                value={issue.startDate}
+                onChange={(v) => saveDate('startDate', v)}
+                disabled={saving.startDate}
+              />,
+              'issue-details-start-date',
+            )}
+            {field(
+              'dueDate',
+              'Due date',
+              <DateInput
+                id="issue-details-due-date"
+                value={issue.dueDate}
+                min={issue.startDate}
+                onChange={(v) => saveDate('dueDate', v)}
+                disabled={saving.dueDate}
+              />,
+              'issue-details-due-date',
+            )}
+            {field(
+              'labels',
+              'Labels',
+              <LabelsInput
+                id="issue-details-labels"
+                value={issue.labels}
+                suggestions={labels}
+                onChange={(next) => {
+                  const same = next.length === issue.labels.length && next.every((v, i) => v === issue.labels[i])
+                  if (!same) saveQuietly('labels', { labels: next })
+                }}
+                disabled={saving.labels}
+              />,
+              'issue-details-labels',
+            )}
+            {field(
+              'estimate',
+              'Estimate',
+              <EditableText
+                id="issue-details-estimate"
+                label="Estimate"
+                type="number"
+                value={issue.estimate === null ? '' : String(issue.estimate)}
+                validate={(v) => {
+                  const parsed = parseEstimate(v)
+                  return 'error' in parsed ? parsed.error : null
+                }}
+                onSave={async (v) => {
+                  const parsed = parseEstimate(v)
+                  if ('error' in parsed) throw new Error(parsed.error)
+                  await save('estimate', { estimate: parsed.value }, false)
+                }}
+                disabled={saving.estimate}
+              />,
+              'issue-details-estimate',
+            )}
             <dt>Created</dt>
             <dd>{formatDate(issue.createdAt)}</dd>
             <dt>Updated</dt>
             <dd>{formatDate(issue.updatedAt)}</dd>
           </dl>
-          <h4 className="issue-details__label">Description</h4>
-          <p className={issue.description ? 'issue-details__text' : 'issue-details__text is-empty'}>
-            {issue.description || 'No description'}
-          </p>
+
+          <DescriptionSection
+            description={issue.description}
+            descriptionFormat={issue.descriptionFormat}
+            onSave={async (changes) => {
+              await save('description', changes, false)
+            }}
+          />
+
+          <ChildIssues
+            issue={issue}
+            issues={issues}
+            hierarchy={hierarchy}
+            rollup={rollups.get(issue.id) ?? null}
+            onOpenIssue={onOpenIssue}
+            onAddChild={onAddChild}
+          />
         </div>
       )}
     </SidePanel>

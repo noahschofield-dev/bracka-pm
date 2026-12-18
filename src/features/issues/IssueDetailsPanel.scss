@@ -49,3 +49,171 @@
     }
   }
 }
+
+.issue-details {
+  &__muted {
+    margin: 0;
+    color: $color-text-muted;
+  }
+
+  &__section {
+    margin-top: $space-4;
+  }
+
+  &__section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  &__rich {
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+
+    p,
+    ul,
+    ol,
+    blockquote,
+    pre {
+      margin: 0 0 $space-2;
+    }
+
+    blockquote {
+      padding-left: $space-3;
+      border-left: 3px solid $color-border;
+      color: $color-text-muted;
+    }
+
+    pre,
+    code {
+      background: $color-surface;
+      border-radius: $radius-sm;
+    }
+
+    pre {
+      padding: $space-2;
+      overflow-x: auto;
+    }
+
+    a {
+      color: $color-primary;
+    }
+  }
+
+  &__actions {
+    display: flex;
+    gap: $space-2;
+    margin-top: $space-2;
+  }
+
+  // Fields grid: each value cell can shrink, so long values wrap instead of widening the panel.
+  &__fields dd {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: $space-1;
+    overflow-wrap: anywhere;
+  }
+}
+
+.issue-breadcrumb {
+  margin-bottom: $space-2;
+
+  ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $space-1;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li:not(:last-child)::after {
+    content: '/';
+    margin-left: $space-1;
+    color: $color-text-muted;
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: $space-1;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: $color-text-muted;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+      color: $color-primary;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $color-primary;
+    }
+  }
+}
+
+.issue-progress {
+  margin-bottom: $space-3;
+
+  &__text {
+    margin: 0 0 $space-1;
+    font-size: 0.8125rem;
+    color: $color-text-muted;
+  }
+
+  &__bar {
+    height: 6px;
+    margin-bottom: $space-1;
+    border-radius: 999px;
+    background: $color-gray-200;
+    overflow: hidden;
+  }
+
+  &__fill {
+    height: 100%;
+    background: $color-ok;
+  }
+}
+
+.issue-children {
+  display: flex;
+  flex-direction: column;
+  gap: $space-1;
+  margin: 0 0 $space-3;
+  padding: 0;
+  list-style: none;
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    font-size: 0.8125rem;
+  }
+
+  &__key {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: $color-primary;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  &__title {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  &__status {
+    color: $color-text-muted;
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+}

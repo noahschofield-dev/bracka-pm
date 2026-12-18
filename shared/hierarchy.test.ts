@@ -8,6 +8,7 @@ import {
   ISSUE_TYPE_ICONS,
   isParentLevel,
   levelIndexByType,
+  typesOnLevelAbove,
   typesOnLevelBelow,
   type Hierarchy,
   type TypeLink,
@@ -87,4 +88,13 @@ describe('hierarchy helpers', () => {
     for (const c of ISSUE_TYPE_COLORS) expect(c.value).toMatch(/^#[0-9a-f]{6}$/)
     expect(ISSUE_TYPE_COLORS).toHaveLength(11)
   })
+})
+
+describe('typesOnLevelAbove', () => {
+  it('returns [] for a top-level type', () => expect(typesOnLevelAbove(h, 'epic')).toEqual([]))
+  it('returns the level above for a middle level', () =>
+    expect(typesOnLevelAbove(h, 'story').map((t) => t.id)).toEqual(['epic']))
+  it('returns the level above for the bottom level', () =>
+    expect(typesOnLevelAbove(h, 'sub').map((t) => t.id)).toEqual(['story', 'task']))
+  it('returns [] for an unknown type', () => expect(typesOnLevelAbove(h, 'nope')).toEqual([]))
 })
