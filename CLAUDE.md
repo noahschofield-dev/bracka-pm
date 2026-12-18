@@ -17,6 +17,10 @@ and constants used by both sides live in `shared/`. The README is the full guide
 
 ## Security
 
+- **This GitHub repository is public.** Never put real company, customer, project or
+  personal data in code, tests, fixtures, docs, briefs, commit messages or PRs: no real
+  names, emails, project names, internal field names or figures taken from real exports.
+  Use synthetic data and generic wording. Real files are checked by the user, outside the repo.
 - **Never read, print or edit `.env*` files** (`.env.local` holds the database password,
   the auth secret and the Syncfusion key). Never commit them. Use the npm scripts, which load
   `.env.local` themselves. Ask the user for any value you need.

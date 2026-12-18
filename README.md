@@ -94,7 +94,7 @@ volume, so otherwise the app fails with `password authentication failed for user
 ├── vitest.config.ts          Test projects: web (jsdom), shared, server (test database)
 ├── CLAUDE.md                 Rules for AI assistants
 ├── .claude/                  Claude Code agents, /pipeline command, settings and guard hook
-├── pipeline/                 Pipeline run folders (git-ignored)
+├── pipeline/                 Pipeline run folders (git-ignored) and requests/ (feature briefs, committed)
 ├── server/                   Node API (not bundled with the frontend)
 │   ├── app.ts                Hono app: mounts auth, issues, hierarchy, health, example protected route
 │   ├── index.ts              Starts the HTTP server for app.ts
@@ -695,7 +695,9 @@ request**; you merge it on GitHub. The pipeline never touches your dev database.
 generated a migration, apply it after merging with `npm run db:migrate`.
 
 Before a run, the working tree must be clean (commit or stash first). To pick up a stopped
-run: `/pipeline resume pipeline/<run-id>`. The agents, command and rules live in
+run: `/pipeline resume pipeline/<run-id>`. Feature briefs for multi-phase work live in
+`pipeline/requests/` and are committed, so they're available on every machine (run folders
+stay local). The agents, command and rules live in
 `.claude/` and `CLAUDE.md`.
 
 **Guardrails.** `.claude/settings.json` denies reading or editing `.env*` files and asks
@@ -726,6 +728,8 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Public repo rule:** `CLAUDE.md` now states the repository is public, so no real company, customer or personal data goes into code, tests, docs, briefs, commits or PRs.
+- **Pipeline briefs in git:** `pipeline/requests/` (feature briefs such as the `platform/` roadmap) is now committed so it syncs between machines; pipeline run folders stay git-ignored.
 - **Issue hierarchy (phase 3): List view.** Added the List page (`/list`, LIST in the side nav), built on the Syncfusion TreeGrid: the whole hierarchy as an expandable tree (expansion remembered per user), inline editing of summary, status, assignee, priority, dates, estimate and labels, drag and drop plus Move up/down and Move to… to reorder and re-parent (D1 checked in the UI and on the server), quick-add rows, search that keeps ancestors in view, filters and sorting kept in the URL, configurable columns saved per user, multi-select bulk edit through the new transactional `POST /api/issues/bulk` (at most 500 issues), and virtual scrolling for large lists. New dependency: `@syncfusion/ej2-react-treegrid`. No migration. Run `npm install`.
 - **Issue hierarchy (phase 2): Jira-style create and edit.** Added assignee, reporter, priority, start and due dates, labels (new tables `label` and `issue_label`), estimate, and rich-text descriptions sanitized on the server (`description_format`). Migrations `0005` and `0006` (`0006` sets the reporter of existing issues to their creator). Added `GET /api/users` and `GET /api/labels`, the estimate sum in roll-ups, a rebuilt create dialog (Create another, the C shortcut, Ctrl/Cmd+Enter, a discard guard, Add child issue), an editable details panel with breadcrumb and child progress, and assignee, priority and due date on board cards with optional assignee swimlanes. New dependencies: `@syncfusion/ej2-react-dropdowns`, `@syncfusion/ej2-react-calendars`, `@syncfusion/ej2-react-richtexteditor`, `sanitize-html` (and `@types/sanitize-html`). Run `npm install` and `npm run db:migrate`.
 - **Issue hierarchy (phase 1):** added customizable hierarchy levels and issue types (tables `hierarchy_level`, `issue_type`), plus `type_id`, `parent_id` and `rank` on issues. Migrations `0002` to `0004` seed Epic > Standard > Sub-task and make every existing issue a Task. Added hierarchy rules enforced on the server, the `/api/hierarchy` API, issue move, children and ancestors endpoints, roll-up counts, an Issue hierarchy settings page (HIERARCHY in the side nav), and type icons and parent keys on board cards. No new dependencies. Run `npm run db:migrate`.

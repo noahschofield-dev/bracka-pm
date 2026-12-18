@@ -28,6 +28,8 @@ dist-ssr
 .env.*
 !.env.example
 
-# Claude Code: pipeline run folders and personal settings
-/pipeline/
+# Claude Code: pipeline run folders and personal settings.
+# Run folders stay local; feature briefs in pipeline/requests/ are committed.
+/pipeline/*
+!/pipeline/requests/
 .claude/settings.local.json
