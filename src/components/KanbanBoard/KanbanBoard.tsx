@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { UserCircleIcon } from '@phosphor-icons/react'
 import {
   ColumnDirective,
   ColumnsDirective,
@@ -15,45 +14,42 @@ import {
   type Issue,
   type IssueStatus,
 } from '../../../shared/issue.ts'
+import type { Hierarchy, IssueType } from '../../../shared/hierarchy.ts'
+import IssueCard, { type CardRecord } from './IssueCard'
 import './KanbanBoard.scss'
 
 interface KanbanBoardProps {
   issues: Issue[]
+  /** The issue types, for card icons. Null when it couldn't be loaded (cards then show no icon). */
+  hierarchy: Hierarchy | null
   /** Called after the user drags a card into another column. */
   onMoveIssue: (issueId: string, status: IssueStatus) => void
   /** Called when a card is clicked. */
   onOpenIssue: (issueId: string) => void
 }
 
-// The shape Syncfusion works with. `id` is the card's unique field (cardSettings.headerField).
-interface CardRecord {
-  id: string
-  code: string // e.g. BRK-12 (not named `key`: React reserves that prop name)
-  title: string
-  description: string | null
-  status: IssueStatus
-}
-
-function CardTemplate(card: CardRecord) {
-  return (
-    <div className="issue-card">
-      <div className="issue-card__title">{card.title}</div>
-      <div className="issue-card__footer">
-        <span className="issue-card__key">{card.code}</span>
-        <span className="issue-card__assignee">
-          <UserCircleIcon size={18} />
-          Unassigned
-        </span>
-      </div>
-    </div>
-  )
-}
-
-export default function KanbanBoard({ issues, onMoveIssue, onOpenIssue }: KanbanBoardProps) {
-  const cards = useMemo<CardRecord[]>(
-    () => issues.map((i) => ({ id: i.id, code: issueKey(i.number), title: i.title, description: i.description, status: i.status })),
-    [issues],
-  )
+export default function KanbanBoard({ issues, hierarchy, onMoveIssue, onOpenIssue }: KanbanBoardProps) {
+  const cards = useMemo<CardRecord[]>(() => {
+    const typesById = new Map<string, IssueType>(
+      (hierarchy?.levels ?? []).flatMap((level) => level.types.map((type) => [type.id, type] as const)),
+    )
+    const numbersById = new Map(issues.map((i) => [i.id, i.number]))
+    return issues.map((i) => {
+      const type = typesById.get(i.typeId)
+      const parentNumber = i.parentId ? numbersById.get(i.parentId) : undefined
+      return {
+        id: i.id,
+        code: issueKey(i.number),
+        title: i.title,
+        description: i.description,
+        status: i.status,
+        typeName: type?.name ?? null,
+        typeIcon: type?.icon ?? null,
+        typeColor: type?.color ?? null,
+        parentCode: parentNumber === undefined ? null : issueKey(parentNumber),
+      }
+    })
+  }, [issues, hierarchy])
 
   const counts = useMemo(() => {
     const result: Record<IssueStatus, number> = { todo: 0, in_progress: 0, done: 0 }
@@ -95,7 +91,7 @@ export default function KanbanBoard({ issues, onMoveIssue, onOpenIssue }: Kanban
         keyField="status"
         dataSource={cards}
         height="100%"
-        cardSettings={{ headerField: 'id', contentField: 'title', template: CardTemplate }}
+        cardSettings={{ headerField: 'id', contentField: 'title', template: IssueCard }}
         actionComplete={onActionComplete}
         cardClick={onCardClick}
         cardDoubleClick={onCardDoubleClick}

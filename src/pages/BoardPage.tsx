@@ -3,14 +3,18 @@ import { PlusIcon } from '@phosphor-icons/react'
 import PageButton from '../components/Buttons/PageButton'
 import KanbanBoard from '../components/KanbanBoard/KanbanBoard'
 import PageHeader from '../components/PageHeader/PageHeader'
+import { getHierarchy } from '../features/hierarchy/api'
 import { listIssues, updateIssue } from '../features/issues/api'
 import CreateIssueModal from '../features/issues/CreateIssueModal'
 import IssueDetailsPanel from '../features/issues/IssueDetailsPanel'
+import type { Hierarchy } from '../../shared/hierarchy.ts'
 import type { Issue, IssueStatus } from '../../shared/issue.ts'
 import './BoardPage.scss'
 
 export default function BoardPage() {
   const [issues, setIssues] = useState<Issue[]>([])
+  const [hierarchy, setHierarchy] = useState<Hierarchy | null>(null)
+  const [hierarchyError, setHierarchyError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
@@ -22,14 +26,23 @@ export default function BoardPage() {
   const [detailsOpen, setDetailsOpen] = useState(false)
 
   const load = useCallback(async () => {
-    try {
-      setIssues(await listIssues())
+    // The issue types only decorate the cards, so a failure there doesn't block the board.
+    const [issuesResult, hierarchyResult] = await Promise.allSettled([listIssues(), getHierarchy()])
+    if (issuesResult.status === 'fulfilled') {
+      setIssues(issuesResult.value)
       setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load issues')
-    } finally {
-      setLoading(false)
+    } else {
+      const reason: unknown = issuesResult.reason
+      setError(reason instanceof Error ? reason.message : 'Could not load issues')
     }
+    if (hierarchyResult.status === 'fulfilled') {
+      setHierarchy(hierarchyResult.value)
+      setHierarchyError(null)
+    } else {
+      const reason: unknown = hierarchyResult.reason
+      setHierarchyError(reason instanceof Error ? reason.message : 'Unknown error')
+    }
+    setLoading(false)
   }, [])
 
   useEffect(() => {
@@ -66,8 +79,11 @@ export default function BoardPage() {
         actions={<PageButton title="Create issue" icon={<PlusIcon size={14} weight="bold" />} onClick={() => setCreateOpen(true)} />}
       />
       {error && <p className="board-page__error" role="alert">{error}</p>}
+      {hierarchyError && (
+        <p className="board-page__error" role="alert">Could not load issue types: {hierarchyError}</p>
+      )}
       <div className="board-page__board">
-        {loading ? <p className="board-page__status">Loading…</p> : <KanbanBoard issues={issues} onMoveIssue={onMoveIssue} onOpenIssue={openDetails} />}
+        {loading ? <p className="board-page__status">Loading…</p> : <KanbanBoard issues={issues} hierarchy={hierarchy} onMoveIssue={onMoveIssue} onOpenIssue={openDetails} />}
       </div>
       <CreateIssueModal key={createKey} open={createOpen} onClose={() => setCreateOpen(false)} onCreated={onCreated} />
       <IssueDetailsPanel

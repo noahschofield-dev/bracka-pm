@@ -8,9 +8,11 @@ import { sql } from 'drizzle-orm'
 import { app } from '../app.ts'
 import { auth } from '../auth.ts'
 import { db, pool } from '../db/index.ts'
+import { seedDefaultHierarchy } from '../hierarchy/defaults.ts'
+import { issueType } from '../db/schema.ts'
 import { assertTestDatabaseName } from './test-database.ts'
 
-/** Empties every table in the public schema. Refuses to run on any database not named *_test. */
+/** Empties every table in the public schema, then re-seeds the default hierarchy. Refuses to run on any database not named *_test. */
 export async function resetDatabase(): Promise<void> {
   const current = await db.execute<{ name: string }>(sql`select current_database() as name`)
   assertTestDatabaseName(current.rows[0].name)
@@ -20,6 +22,15 @@ export async function resetDatabase(): Promise<void> {
   if (tables.rows.length === 0) return
   const list = tables.rows.map((t) => `"public"."${t.tablename.replace(/"/g, '""')}"`).join(', ')
   await db.execute(sql.raw(`TRUNCATE ${list} RESTART IDENTITY CASCADE`))
+  await seedDefaultHierarchy()
+}
+
+export type DefaultTypeName = 'Epic' | 'Story' | 'Task' | 'Bug' | 'Sub-task'
+
+/** The ids of the seeded issue types, by name. Call it after resetDatabase(). */
+export async function defaultTypeIds(): Promise<Record<DefaultTypeName, string>> {
+  const rows = await db.select({ id: issueType.id, name: issueType.name }).from(issueType)
+  return Object.fromEntries(rows.map((row) => [row.name, row.id])) as Record<DefaultTypeName, string>
 }
 
 /** Closes this test file's database pool. Call it in afterAll. */

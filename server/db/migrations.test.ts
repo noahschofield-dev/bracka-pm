@@ -1,0 +1,168 @@
+// E43 and E44: migrations 0002 to 0004 on a scratch database that already holds issues.
+// The scratch database is named <test db name without _test>_migration_test and is dropped afterwards.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Client } from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { isValidRank } from '../../shared/rank.ts'
+import { DEFAULT_HIERARCHY } from '../hierarchy/defaults.ts'
+import { assertTestDatabaseName, databaseName, resolveTestEnv } from '../test/test-database.ts'
+
+const folder = join(process.cwd(), 'server/db/migrations')
+const journal = JSON.parse(readFileSync(join(folder, 'meta/_journal.json'), 'utf8')) as {
+  entries: { tag: string }[]
+}
+
+const { env } = resolveTestEnv()
+const testName = databaseName(env.DATABASE_URL)
+const scratchName = `${testName.replace(/_test$/, '')}_migration_test`
+
+function urlFor(name: string): string {
+  const url = new URL(env.DATABASE_URL)
+  url.pathname = `/${name}`
+  return url.toString()
+}
+
+function statements(tag: string): string[] {
+  return readFileSync(join(folder, `${tag}.sql`), 'utf8')
+    .split('--> statement-breakpoint')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+async function applyRange(client: Client, from: number, to: number): Promise<void> {
+  // Like drizzle's migrator, apply the whole range in one transaction.
+  await client.query('BEGIN')
+  try {
+    for (const entry of journal.entries.slice(from, to)) {
+      for (const statement of statements(entry.tag)) await client.query(statement)
+    }
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  }
+}
+
+async function freshScratch(): Promise<Client> {
+  assertTestDatabaseName(scratchName)
+  const admin = new Client({ connectionString: urlFor('postgres') })
+  await admin.connect()
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`)
+    await admin.query(`CREATE DATABASE "${scratchName}"`)
+  } finally {
+    await admin.end()
+  }
+  const client = new Client({ connectionString: urlFor(scratchName) })
+  await client.connect()
+  return client
+}
+
+let client: Client | null = null
+
+async function reset(): Promise<Client> {
+  if (client) await client.end().catch(() => {})
+  client = await freshScratch()
+  return client
+}
+
+afterAll(async () => {
+  if (client) await client.end().catch(() => {})
+  assertTestDatabaseName(scratchName)
+  const admin = new Client({ connectionString: urlFor('postgres') })
+  await admin.connect()
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`)
+  } finally {
+    await admin.end()
+  }
+})
+
+beforeAll(() => {
+  expect(journal.entries.map((e) => e.tag).slice(0, 2)).toEqual([
+    '0000_motionless_the_renegades',
+    '0001_overjoyed_the_renegades',
+  ])
+})
+
+describe('migrations 0002 to 0004', () => {
+  it('E43: existing issues survive unchanged and become parentless Tasks with ordered ranks', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 2)
+
+    await c.query(
+      `INSERT INTO "user" ("id","name","email","email_verified","created_at","updated_at") VALUES ('u1','Real User','real@example.com',true,now(),now())`,
+    )
+    await c.query(`
+      INSERT INTO "issue" ("title","description","status","created_by","created_at","updated_at") VALUES
+        ('First', null, 'todo', null, '2025-01-01T10:00:00Z', '2025-01-02T10:00:00Z'),
+        ('Second', 'Has a description', 'in_progress', 'u1', '2025-02-01T10:00:00Z', '2025-02-03T10:00:00Z'),
+        ('Third', null, 'done', 'u1', '2025-03-01T10:00:00Z', '2025-03-01T10:00:00Z'),
+        ('Fourth', 'x', 'todo', null, '2025-04-01T10:00:00Z', '2025-04-05T10:00:00Z')
+    `)
+    const before = (
+      await c.query(
+        `SELECT id, number, title, description, status, created_by, created_at, updated_at FROM issue ORDER BY number`,
+      )
+    ).rows
+
+    await applyRange(c, 2, journal.entries.length)
+
+    const after = (
+      await c.query(
+        `SELECT id, number, title, description, status, created_by, created_at, updated_at FROM issue ORDER BY number`,
+      )
+    ).rows
+    expect(after).toEqual(before)
+
+    const rows = (await c.query(`SELECT i.number, i.type_id, i.parent_id, i.rank, t.name AS type FROM issue i JOIN issue_type t ON t.id = i.type_id ORDER BY i.number`)).rows
+    expect(rows).toHaveLength(4)
+    for (const row of rows) {
+      expect(row.type).toBe('Task')
+      expect(row.parent_id).toBeNull()
+      expect(isValidRank(row.rank)).toBe(true)
+    }
+    const ranks = rows.map((r) => r.rank as string)
+    expect(ranks).toEqual([...ranks].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
+    expect(new Set(ranks).size).toBe(4)
+
+    const nullable = (
+      await c.query(
+        `SELECT column_name, is_nullable FROM information_schema.columns WHERE table_name = 'issue' AND column_name IN ('type_id','rank','parent_id') ORDER BY column_name`,
+      )
+    ).rows
+    expect(nullable).toEqual([
+      { column_name: 'parent_id', is_nullable: 'YES' },
+      { column_name: 'rank', is_nullable: 'NO' },
+      { column_name: 'type_id', is_nullable: 'NO' },
+    ])
+
+    const seeded = (
+      await c.query(
+        `SELECT l.name AS level, l.position AS lp, t.name, t.icon, t.color, t.position, t.is_default FROM hierarchy_level l JOIN issue_type t ON t.level_id = l.id ORDER BY l.position, t.position`,
+      )
+    ).rows
+    const expected = DEFAULT_HIERARCHY.flatMap((level, lp) =>
+      level.types.map((t, position) => ({
+        level: level.name,
+        lp,
+        name: t.name,
+        icon: t.icon,
+        color: t.color,
+        position,
+        is_default: t.isDefault,
+      })),
+    )
+    expect(seeded).toEqual(expected)
+  }, 60_000)
+
+  it('E44: migrating a database with no issues succeeds', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 2)
+    await applyRange(c, 2, journal.entries.length)
+    expect((await c.query(`SELECT count(*)::int AS n FROM hierarchy_level`)).rows[0].n).toBe(3)
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue_type`)).rows[0].n).toBe(5)
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue`)).rows[0].n).toBe(0)
+  }, 60_000)
+})

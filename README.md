@@ -85,33 +85,38 @@ volume, so otherwise the app fails with `password authentication failed for user
 .
 ├── docker-compose.yml        Postgres service (host port 5433)
 ├── drizzle.config.ts         drizzle-kit config (schema + migrations paths)
-├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts)
+├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts, hierarchy.ts, rank.ts, api.ts)
 ├── eslint.config.js          Browser rules for src/, Node rules for server/
 ├── vitest.config.ts          Test projects: web (jsdom), shared, server (test database)
 ├── CLAUDE.md                 Rules for AI assistants
 ├── .claude/                  Claude Code agents, /pipeline command, settings and guard hook
 ├── pipeline/                 Pipeline run folders (git-ignored)
 ├── server/                   Node API (not bundled with the frontend)
-│   ├── app.ts                Hono app: mounts auth, issues, health, example protected route
+│   ├── app.ts                Hono app: mounts auth, issues, hierarchy, health, example protected route
 │   ├── index.ts              Starts the HTTP server for app.ts
 │   ├── test/                 Test database setup and API test helpers
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
-│   ├── routes/issues.ts      Issues API (list, create, update)
+│   ├── routes/issues.ts      Issues API (list, create, update, move, children, ancestors)
+│   ├── routes/hierarchy.ts   Issue hierarchy API (levels and issue types)
+│   ├── hierarchy/            rules.ts (the one place hierarchy rules live), queries.ts (roll-ups, ancestors), defaults.ts (default hierarchy)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
 │   └── db/
 │       ├── index.ts          pg Pool + Drizzle instance
 │       ├── schema.ts         Schema entry point: re-exports every table file
 │       ├── issue-schema.ts   The `issue` table
+│       ├── hierarchy-schema.ts   The `hierarchy_level` and `issue_type` tables
 │       ├── auth-schema.ts    GENERATED auth tables (user, session, account, verification)
 │       └── migrations/       SQL migrations (commit these)
 └── src/                      React frontend
     ├── main.tsx              Registers Syncfusion license, mounts the app
     ├── App.tsx               Routes (public, protected, inside Layout)
     ├── lib/auth-client.ts    Better Auth client (useSession, signIn, signUp, signOut)
+    ├── lib/api.ts            apiRequest + ApiError (keeps the `field` and `conflicts` of an error body)
     ├── auth/ProtectedRoute.tsx   Redirects to /login when signed out
     ├── hooks/useModalFocus.ts    Focus handling for Modal and SidePanel
     ├── features/issues/      api.ts (fetch helpers), CreateIssueModal (create form), IssueDetailsPanel
+    ├── features/hierarchy/   Issue hierarchy settings: HierarchyEditor, LevelModal, IssueTypeModal, ConflictAlert, IssueTypeIcon
     ├── components/
     │   ├── Layout/           Signed-in frame: Header + SideNav + routed page
     │   ├── Header/           Top bar: menu toggle, BRACKA wordmark, user menu (sign out)
@@ -122,7 +127,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── SidePanel/        Docked right panel that squeezes the page
     │   ├── FormField/        Label + error wrapper and the `.form-control` input style
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides and card template
-    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage
+    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, IssueHierarchyPage
     ├── test/setup.ts         Testing Library setup for frontend tests
     └── styles/               _tokens.scss (variables), global.scss (base styles)
 ```
@@ -187,6 +192,15 @@ under `server/db/` and re-export them from `server/db/schema.ts`.
 `drizzle.config.ts` loads `.env.local` itself (drizzle-kit does not read env files on
 its own), so `db:generate`, `db:migrate` and `db:studio` work without exporting
 anything. If `DATABASE_URL` is missing it stops with a clear error.
+
+**Custom data migrations.** drizzle-kit can't generate `INSERT` or `UPDATE` statements. To seed or
+backfill data, run `npm run db:generate -- --custom --name=<name>`: it creates an empty migration
+(with its journal and snapshot entries) that you fill with hand-written SQL. Use this only for
+non-destructive seeding or backfilling, and only with the owner's approval. Generated DDL
+(`CREATE`, `ALTER`) is still never edited by hand. Example: `0003_seed_default_hierarchy.sql`.
+When a new column must be `NOT NULL` on a table that already has rows, do it in three steps:
+generate the column as nullable, backfill it in a custom migration, then add `.notNull()` and
+generate again.
 
 Postgres is exposed on `localhost:5433` (not 5432, to avoid clashing with a local
 Postgres). Connect with any client using the credentials in `.env.local`.
@@ -260,8 +274,13 @@ To do, In progress and Done. Issues live in Postgres; all signed-in users see th
 - **Drag a card** to another column to change its status. The change is saved right away. If
   saving fails, an error banner appears and the board reloads from the server.
 - Cards show the issue number (`BRK-<number>`) and "Unassigned" with a profile icon. There are
-  no assignees yet.
-- Not built yet: editing or deleting issues, ordering cards within a column, assignees.
+  no assignees yet. Each card also shows its **type icon** (accessible name = the type name)
+  before the key, and, when the issue has a parent, the parent's key (for example `BRK-3`) above
+  the title. If the issue types fail to load, the board still works, cards just show no icon, and
+  a banner says "Could not load issue types".
+- Not built yet: editing or deleting issues, reordering cards on the board (the order comes from
+  `rank`, but dragging only changes status), assignees, choosing a type or parent in the Create
+  dialog (new issues get the default type; use the API for now).
   Double-clicking a card does nothing on purpose (Syncfusion's built-in edit dialog is disabled
   because it does not match the app).
 
@@ -274,6 +293,9 @@ To do, In progress and Done. Issues live in Postgres; all signed-in users see th
 | `title` | required, max 200 characters |
 | `description` | optional, max 5000 characters |
 | `status` | enum `todo` / `in_progress` / `done` (default `todo`) |
+| `type_id` | the issue's type (`issue_type`), required. Its level is the type's level |
+| `parent_id` | optional parent issue, on the level directly above (see "Issue hierarchy") |
+| `rank` | fractional string key, unique. Orders issues (see "Issue hierarchy") |
 | `created_by` | user id; set to null if that user is deleted |
 | `created_at`, `updated_at` | `timestamptz` (timezone-aware, so database and server times agree) |
 
@@ -285,9 +307,16 @@ and it appears as a new column automatically.
 
 | Method and path | Body | Result |
 |---|---|---|
-| `GET /api/issues` | none | `{ issues: Issue[] }`, oldest first |
-| `POST /api/issues` | `{ title, description?, status? }` | `201 { issue }`; `400 { error }` if invalid |
-| `PATCH /api/issues/:id` | any of `{ title, description, status }` | `{ issue }`; `404` if not found; `400` if empty/invalid |
+| `GET /api/issues` | none | `{ issues: Issue[] }` in rank order (the same as oldest first until something is moved). Each issue has `typeId`, `parentId`, `rank` and `rollup` |
+| `POST /api/issues` | `{ title, description?, status?, typeId?, parentId? }` | `201 { issue }`; `400 { error, field? }` if invalid. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
+| `PATCH /api/issues/:id` | any of `{ title, description, status, typeId, parentId }` (`parentId: null` removes the parent) | `{ issue }`; `404` if not found; `400` if empty/invalid or a hierarchy rule refuses it |
+| `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`) | `{ issue }`. Re-parents and/or places the issue next to a sibling |
+| `GET /api/issues/:id/children` | none | `{ issues }`: direct children in rank order |
+| `GET /api/issues/:id/ancestors` | none | `{ issues }`: the parent chain, root first, without the issue itself |
+
+Error bodies are `{ error }`, plus `field` (the request field it is about) for validation and rule
+errors, plus `conflicts` (`{ count, issues: [{ id, number, title }] }`, at most 50 listed) when
+issues are in the way of a hierarchy change.
 
 **How the board is built** (`components/KanbanBoard`, `pages/BoardPage.tsx`)
 - `BoardPage` loads issues and owns the state; `KanbanBoard` just renders them and reports
@@ -307,6 +336,84 @@ and it appears as a new column automatically.
 card records. Not enabled now because every issue is "Unassigned".
 
 **Note:** issues are not yet scoped to a workspace (see the roadmap below).
+
+## Issue hierarchy
+
+Every issue has a **type**. Types live on ordered **levels**, and an issue's parent must be on
+the level **directly above** its own. You can add as many levels and types as you like on the
+**Issue hierarchy** settings page (`/settings/issue-hierarchy`, "HIERARCHY" in the side nav).
+The hierarchy is global: every signed-in user shares it and may edit it (like everything else
+today). When workspaces arrive, `hierarchy_level` gets a `workspace_id`.
+
+**Concepts**
+- **Level:** a named row in the hierarchy, top first (position 0 is the top). A level can hold
+  several types, or none yet.
+- **Type:** a name, an icon and a color on one level. Names are unique (case-insensitive), levels
+  among levels and types across the whole hierarchy, 1 to 50 characters.
+- **Default type:** exactly one type is the default (Task at first). `POST /api/issues` without a
+  `typeId` uses it, so the Create dialog keeps working. It can't be deleted; make another type the
+  default first.
+- **Parents:** top-level issues have no parent. Issues below the top level may have no parent
+  too, but if they have one it must be on the level directly above.
+- **Statuses and keys** don't depend on the type: every type uses To do / In progress / Done and
+  `BRK-<number>`.
+
+**The default hierarchy** (seeded by migration `0003_seed_default_hierarchy`): the levels are
+Epic (type Epic), then Standard (types Story, Task, Bug), then Sub-task (type Sub-task).
+Existing issues became parentless Tasks, with ranks in `number` order.
+
+**Rules.** All of them live in `server/hierarchy/rules.ts`; routes never re-implement them.
+Violations return `400` with a plain message, `field` and, when issues are in the way, `conflicts`.
+The server never rewrites or detaches data to make a change fit; it refuses instead.
+- A parent must be one level above the child, and nothing can be its own ancestor.
+- Changing an issue's type to another level is refused if its parent or any child would no
+  longer be exactly one level apart. Changing to a type on the same level is always fine.
+- Renaming a level or type, and changing icon or color, is always allowed.
+- Adding a level at the very top or bottom is always allowed. Adding one in between is refused
+  while issues have parents across that gap.
+- Reordering levels, or moving a type to another level, is refused while it would break a link.
+- Deleting a level is refused if it is the only level, holds the default type, or any of its
+  types is in use. Deleting a type is refused if it is the default or in use.
+- On the settings page a refusal shows a banner with the message and "Show me (N)", which lists
+  up to 50 of the affected issues.
+
+**Ranks.** `issue.rank` is a fractional string key (base 62, the format of the public-domain
+*fractional-indexing* algorithm, ported to `shared/rank.ts` so there's no dependency).
+`rankBetween(a, b)` returns a key between two others, so a reorder writes one row. There is
+**one global order**: a move places the issue immediately after or before a sibling in that
+order. Always compare ranks by plain code-unit order: SQL `COLLATE "C"` (the exported
+`rankOrder`) and JS `<`, **never** `localeCompare` or the database's default collation.
+
+**Roll-ups.** `rollup` on an issue is `{ done, total }` across all descendants at every depth,
+or `null` for an issue with no children. The issue's own status isn't counted. There is no
+estimate sum yet.
+
+**Concurrency.** Every hierarchy edit, issue create, type/parent change and move runs in one
+transaction that first takes a Postgres advisory lock (`withHierarchyLock`), so checks and writes
+can't race. Status or title edits (board drags) don't take the lock.
+
+**Hierarchy API** (all require a signed-in user; every mutation returns the whole `{ hierarchy }`)
+
+| Method and path | Body | Result |
+|---|---|---|
+| `GET /api/hierarchy` | none | `{ hierarchy: { levels: [{ id, name, position, types: [...] }] } }`. Each type has `icon`, `color`, `position`, `isDefault` and `issueCount` |
+| `POST /api/hierarchy/levels` | `{ name, position }` | `201`. `position` 0 to the number of levels |
+| `PATCH /api/hierarchy/levels/:id` | any of `{ name, position }` | `200`; `400` if it would break a link |
+| `DELETE /api/hierarchy/levels/:id` | none | `200`; `400` if refused |
+| `POST /api/hierarchy/types` | `{ levelId, name, icon, color, position? }` | `201`. Icons come from `ISSUE_TYPE_ICONS`, color is `#rrggbb` |
+| `PATCH /api/hierarchy/types/:id` | any of `{ name, icon, color, levelId, position, isDefault: true }` | `200`; `400` if refused |
+| `DELETE /api/hierarchy/types/:id` | none | `200`; `400` if refused |
+
+**Using the settings page.** Each level is a card with its types. Use the buttons (rename, move
+up/down, delete, add type) or drag the handles with the mouse: drag a level to reorder, drag a
+type to reorder or into another level. Buttons are the keyboard path and every move is announced
+to screen readers. "Add level" (top right) adds at the bottom; the "+" buttons between cards add
+above, between and below.
+
+**Database.** Tables `hierarchy_level` (`id`, `name`, `position`) and `issue_type` (`id`,
+`level_id` cascade, `name`, `icon`, `color`, `position`, `is_default`), plus `issue.type_id`,
+`issue.parent_id` (restrict) and `issue.rank` (unique). Migrations `0002` to `0004` add them,
+seed the default hierarchy and make the new columns `NOT NULL`.
 
 ## Styling
 
@@ -358,6 +465,10 @@ afterAll(closeDatabase)
 const { cookie } = await signUp() // a fresh synthetic user with a session
 const res = await api('/api/issues', { cookie })
 ```
+
+`resetDatabase()` also re-seeds the default hierarchy (Epic > Standard > Sub-task), so every test
+starts with it; `defaultTypeIds()` returns the seeded type ids by name. `server/db/migrations.test.ts`
+applies the migrations to a scratch `*_migration_test` database to check data survives them.
 
 `server/app.ts` holds the Hono app (`server/index.ts` only starts the server), so tests call
 it with `app.request()` and no port is opened. See `server/routes/issues.test.ts` and
@@ -416,6 +527,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Issue hierarchy (phase 1):** added customizable hierarchy levels and issue types (tables `hierarchy_level`, `issue_type`), plus `type_id`, `parent_id` and `rank` on issues. Migrations `0002` to `0004` seed Epic > Standard > Sub-task and make every existing issue a Task. Added hierarchy rules enforced on the server, the `/api/hierarchy` API, issue move, children and ancestors endpoints, roll-up counts, an Issue hierarchy settings page (HIERARCHY in the side nav), and type icons and parent keys on board cards. No new dependencies. Run `npm run db:migrate`.
 - **Testing and the development pipeline:** added Vitest with Testing Library (dev dependencies
   `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/dom`,
   `@testing-library/user-event`, `@testing-library/jest-dom`), `npm test` and
