@@ -44,7 +44,7 @@ const maxDepth = z
   .max(MAX_DEPTH_LIMIT, maxDepthMessage)
   .nullable()
 const depthLabel = z
-  .string('Depth labels can\'t be empty')
+  .string("Depth labels can't be empty")
   .trim()
   .min(1, "Depth labels can't be empty")
   .max(HIERARCHY_NAME_MAX, `Depth labels must be ${HIERARCHY_NAME_MAX} characters or fewer`)

@@ -54,7 +54,7 @@ interface CreateIssueModalProps {
   users: UserSummary[] | null
   labels: string[]
   currentUser: UserSummary | null
-  /** Add child mode: the parent is preset and the type is limited to the level below it. */
+  /** Add child mode: the parent is preset and the type is limited to the types that may sit under it (the level below when strict, any lower level when flexible, any type when free). */
   parentId?: string | null
 }
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   brokenLinks,
   canHaveChild,
+  canHaveParentType,
   childTypes,
   defaultChildType,
   depthLabelAt,
@@ -271,5 +272,43 @@ describe('depthLabelAt', () => {
     expect(depthLabelAt(withMode('strict', { depthLabels: ['A'] }), 0)).toBeNull()
     expect(depthLabelAt(withMode('flexible', { depthLabels: ['A'] }), 0)).toBeNull()
     expect(depthLabelAt({ levels, depthLabels: ['A'] }, 0)).toBeNull()
+  })
+})
+
+describe('S2: canHaveParentType', () => {
+  it('strict and flexible: a top-level type has no parent, every other known type does', () => {
+    for (const h of [strict, flexible]) {
+      expect(canHaveParentType(h, 'epic')).toBe(false)
+      expect(canHaveParentType(h, 'story')).toBe(true)
+      expect(canHaveParentType(h, 'task')).toBe(true)
+      expect(canHaveParentType(h, 'sub')).toBe(true)
+    }
+  })
+
+  it('a scheme without a mode behaves as strict', () => {
+    expect(canHaveParentType({ levels }, 'epic')).toBe(false)
+    expect(canHaveParentType({ levels }, 'story')).toBe(true)
+  })
+
+  it('free: every known type can have a parent, the top-level one too', () => {
+    for (const id of ['epic', 'story', 'task', 'sub']) expect(canHaveParentType(free, id)).toBe(true)
+  })
+
+  it('an unknown type can have a parent in every mode', () => {
+    for (const h of [strict, flexible, free]) expect(canHaveParentType(h, 'nope')).toBe(true)
+  })
+
+  it('an empty level above does not change the answer', () => {
+    // "sub" sits right below the empty level L2.
+    expect(typesOnLevelAbove(strict, 'sub')).toEqual([])
+    for (const h of [strict, flexible, free]) expect(canHaveParentType(h, 'sub')).toBe(true)
+    const emptyTop: Hierarchy = {
+      levels: [
+        { id: 'A', name: 'A', position: 0, types: [] },
+        { id: 'B', name: 'B', position: 1, types: [type('b', 'B', 0)] },
+      ],
+      mode: 'strict',
+    }
+    expect(canHaveParentType(emptyTop, 'b')).toBe(true)
   })
 })

@@ -434,7 +434,7 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
 - **Create issue** (top right, or press **C** on the Board page when you aren't typing in a
   field; both are hidden in an archived project) opens a centered dialog with: Project (default: the
   current one), Type (grouped by level), Summary (required), Description
-  (rich text), Parent (only issues that can be the chosen type's parent in the scheme's mode: the level above when strict, any level above when flexible, any issue but itself in a free scheme, leaving out parents that would go over the max depth), Assignee, Reporter
+  (rich text), Parent (only issues that can be the chosen type's parent in the scheme's mode: the level above when strict, any level above when flexible, any issue but itself in a free scheme, leaving out its own descendants when you change an existing issue's parent, and leaving out parents that would go over the max depth), Assignee, Reporter
   (defaults to you), Priority (default Medium), Start date, Due date, Labels (type a new label and
   press Enter) and Estimate (0 to 9999). "Assign to me" sits under the Assignee and Reporter
   fields. Errors show under the field they belong to. New issues start in "To do".

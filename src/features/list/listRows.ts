@@ -1,7 +1,7 @@
 // Turns the loaded issues plus the search, filters and sort into the rows the tree shows.
 // Pure and linear-ish (O(n log n)): it builds a child map once. See the List view section of the README.
 import { endOfWeekDateOnly, isOverdue } from '../../../shared/dates.ts'
-import { canHaveChild, maxDepthOf, modeOf, type Hierarchy, type IssueType, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import { canHaveChild, canHaveParentType, maxDepthOf, type Hierarchy, type IssueType, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
@@ -247,7 +247,7 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
       levelIndex: found?.levelIndex ?? null,
       typePosition: found?.type.position ?? null,
       canHaveChildren: found ? canHaveChild(found.hierarchy, issue.typeId, depths?.get(issue.id) ?? 0) : false,
-      canHaveParent: found ? !(found.levelIndex === 0 && modeOf(found.hierarchy) !== 'free') : true,
+      canHaveParent: found ? canHaveParentType(found.hierarchy, issue.typeId) : true,
       status: issue.status,
       assigneeId: issue.assigneeId,
       assigneeName: issue.assigneeId === null ? 'Unassigned' : (assignee?.name ?? 'Unknown user'),

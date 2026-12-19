@@ -53,12 +53,18 @@ export default function SchemeRules({ settings, disabled, onSave }: SchemeRulesP
   const [seenKey, setSeenKey] = useState(savedKey)
   const [mode, setMode] = useState<HierarchyMode>(settings.mode)
   const [maxDepthText, setMaxDepthText] = useState(settings.maxDepth === null ? '' : String(settings.maxDepth))
+  // A number input reports '' for text it can't read, so this tells that apart from an empty field.
+  const [maxDepthUnreadable, setMaxDepthUnreadable] = useState(false)
+  // Changing the key mounts a fresh input, so unreadable text can't linger in the DOM after a reset.
+  const [maxDepthKey, setMaxDepthKey] = useState(0)
   const [labels, setLabels] = useState<DraftLabel[]>(() => makeLabels(settings.depthLabels))
   const [errors, setErrors] = useState<{ maxDepth?: string; labels: Record<number, string> }>({ labels: {} })
 
   function reset() {
     setMode(settings.mode)
     setMaxDepthText(settings.maxDepth === null ? '' : String(settings.maxDepth))
+    setMaxDepthUnreadable(false)
+    setMaxDepthKey((key) => key + 1)
     setLabels(makeLabels(settings.depthLabels))
     setErrors({ labels: {} })
   }
@@ -84,6 +90,7 @@ export default function SchemeRules({ settings, disabled, onSave }: SchemeRulesP
   const free = mode === 'free'
   const dirty =
     mode !== settings.mode ||
+    (free && maxDepthUnreadable) ||
     maxDepthText.trim() !== (settings.maxDepth === null ? '' : String(settings.maxDepth)) ||
     labels.length !== settings.depthLabels.length ||
     labels.some((label, index) => label.text !== settings.depthLabels[index])
@@ -116,7 +123,11 @@ export default function SchemeRules({ settings, disabled, onSave }: SchemeRulesP
     if (free) {
       const text = maxDepthText.trim()
       let maxDepth: number | null = null
-      if (text !== '') {
+      // The input's real state: onChange is skipped when the value stays '' (unreadable text vs empty).
+      const badInput = formRef.current?.querySelector<HTMLInputElement>('[data-focus="max-depth"]')?.validity.badInput ?? false
+      if (badInput) {
+        nextErrors.maxDepth = MAX_DEPTH_ERROR
+      } else if (text !== '') {
         maxDepth = /^\d+$/.test(text) ? Number(text) : Number.NaN
         if (!(maxDepth >= 1 && maxDepth <= MAX_DEPTH_LIMIT)) nextErrors.maxDepth = MAX_DEPTH_ERROR
       }
@@ -172,7 +183,11 @@ export default function SchemeRules({ settings, disabled, onSave }: SchemeRulesP
                 disabled={disabled}
                 aria-labelledby={`${uid}-${value}-name`}
                 aria-describedby={`${uid}-${value}-text`}
-                onChange={() => setMode(value)}
+                onChange={() => {
+                  setMode(value)
+                  // The max depth input is unmounted outside free mode, so its unreadable text is gone.
+                  setMaxDepthUnreadable(false)
+                }}
               />
               <span className="scheme-rules__card-name" id={`${uid}-${value}-name`}>
                 {HIERARCHY_MODE_LABELS[value]}
@@ -187,8 +202,9 @@ export default function SchemeRules({ settings, disabled, onSave }: SchemeRulesP
 
         {free && (
           <div className="scheme-rules__free">
-            <FormField label="Max depth" htmlFor={`${uid}-max-depth`} error={errors.maxDepth}>
+            <FormField label="Max depth" htmlFor={`${uid}-max-depth`} error={errors.maxDepth} errorId={`${uid}-max-depth-error`}>
               <input
+                key={maxDepthKey}
                 id={`${uid}-max-depth`}
                 className="form-control scheme-rules__max-depth"
                 type="number"
@@ -199,8 +215,13 @@ export default function SchemeRules({ settings, disabled, onSave }: SchemeRulesP
                 disabled={disabled}
                 data-focus="max-depth"
                 aria-invalid={errors.maxDepth ? true : undefined}
-                aria-describedby={`${uid}-max-depth-hint`}
-                onChange={(e) => setMaxDepthText(e.target.value)}
+                aria-describedby={errors.maxDepth ? `${uid}-max-depth-error ${uid}-max-depth-hint` : `${uid}-max-depth-hint`}
+                onChange={(e) => {
+                  setMaxDepthText(e.target.value)
+                  setMaxDepthUnreadable(e.target.validity.badInput)
+                }}
+                // Also follow the native input event: React skips onChange when the value stays ''.
+                onInput={(e) => setMaxDepthUnreadable(e.currentTarget.validity.badInput)}
               />
             </FormField>
             <p className="scheme-rules__hint" id={`${uid}-max-depth-hint`}>

@@ -734,7 +734,8 @@ export async function checkLevelDelete(executor: Executor, h: Hierarchy, level: 
 
 /**
  * Moving a type to another level is refused when a parent or child link of any issue of that
- * type would no longer be one level apart. Reordering within a level is always fine.
+ * type would no longer fit the scheme's mode (one level apart when strict, parent above child
+ * when flexible, never in free mode). Reordering within a level is always fine.
  */
 export async function checkTypeMove(
   executor: Executor,

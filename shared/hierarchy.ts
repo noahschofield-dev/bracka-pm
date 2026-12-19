@@ -263,6 +263,13 @@ export function parentTypes(h: Hierarchy, typeId: string): IssueType[] {
   return levels.flatMap((level) => level.types)
 }
 
+/** False for a top-level type outside free mode, which never has a parent. True otherwise, even when no level sits above. */
+export function canHaveParentType(h: Hierarchy, typeId: string): boolean {
+  const found = findType(h, typeId)
+  if (!found) return true
+  return !(found.levelIndex === 0 && modeOf(h) !== 'free')
+}
+
 /** The type a child gets when it is created under `parentTypeId` without a type of its own. */
 export function defaultChildType(h: Hierarchy, parentTypeId: string): IssueType | null {
   const found = findType(h, parentTypeId)
