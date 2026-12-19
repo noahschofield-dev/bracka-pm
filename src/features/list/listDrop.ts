@@ -1,7 +1,8 @@
 // What a drop (or a Move up / Move down) means, checked against the hierarchy rules before any
 // request is sent. The server checks the same rules again (server/hierarchy/rules.ts planMove).
-import { findType, isParentLevel, type Hierarchy } from '../../../shared/hierarchy.ts'
+import { depthLimitRefusal, findType, maxDepthOf, parentRefusal, type Hierarchy } from '../../../shared/hierarchy.ts'
 import type { Issue, MoveIssueBody } from '../../../shared/issue.ts'
+import { issueDepths, subtreeOf } from '../issues/issueDepth'
 import type { ListRow } from './listRows'
 
 /** Where in the target row the pointer was: its top, middle or bottom third. */
@@ -40,11 +41,12 @@ export function moveTargetCheck(
   const draggedType = findType(hierarchy, dragged.typeId)
   const parentType = findType(hierarchy, parent.typeId)
   if (!draggedType || !parentType) return 'its issue type is unknown.'
-  if (draggedType.levelIndex === 0) {
-    return `${draggedType.type.name} issues are on the top level ("${hierarchy.levels[0].name}"), so they can't have a parent.`
-  }
-  if (!isParentLevel(draggedType.levelIndex, parentType.levelIndex)) {
-    return `${parent.key} is on the "${hierarchy.levels[parentType.levelIndex].name}" level. A ${draggedType.type.name}'s parent must be on the "${hierarchy.levels[draggedType.levelIndex - 1].name}" level.`
+  const levelRefusal = parentRefusal(hierarchy, dragged.typeId, { key: parent.key, typeId: parent.typeId })
+  if (levelRefusal !== null) return levelRefusal
+  // The depths are only worked out with a max depth, because this runs while dragging.
+  if (maxDepthOf(hierarchy) !== null) {
+    const parentLevel = (issueDepths(issues).get(parent.id) ?? 0) + 1
+    return depthLimitRefusal(hierarchy, parentLevel + subtreeOf(issues, draggedId).levels)
   }
   return null
 }

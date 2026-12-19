@@ -185,6 +185,12 @@ body > .e-card.e-cloned-card,
     letter-spacing: 0.02rem;
   }
 
+  &__depth {
+    color: $color-text-muted;
+    font-size: 0.6875rem;
+    overflow-wrap: anywhere;
+  }
+
   &__footer {
     display: flex;
     align-items: center;

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowsLeftRightIcon } from '@phosphor-icons/react'
 import PageButton from '../../components/Buttons/PageButton'
 import SidePanel from '../../components/SidePanel/SidePanel'
-import { typesOnLevelAbove, type Hierarchy } from '../../../shared/hierarchy.ts'
+import { depthLabelAt, findType, modeOf, parentTypes, type Hierarchy } from '../../../shared/hierarchy.ts'
 import {
   DEFAULT_PRIORITY,
   ISSUE_PRIORITIES,
@@ -22,6 +22,7 @@ import EditableText from './EditableText'
 import { DateInput, LabelsInput, OptionSelect, ParentPicker, TypeSelect, UserPicker } from './fields'
 import IssueBreadcrumb from './IssueBreadcrumb'
 import IssueProjects from './IssueProjects'
+import { issueDepths } from './issueDepth'
 import { ancestorsOf, dateOrderError, parentOptions, parseEstimate } from './issueForm'
 import PriorityIcon from './PriorityIcon'
 import './IssueDetailsPanel.scss'
@@ -100,9 +101,18 @@ export default function IssueDetailsPanel({
 
   const ancestors = useMemo(() => (issue ? ancestorsOf(issues, issue.id) : []), [issues, issue])
   const parentChoices = useMemo(
-    () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId, issue.projectId) : []),
+    () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId, issue.projectId, issue.id) : []),
     [issues, hierarchy, issue],
   )
+
+  // "Review · Task": the label of the item's depth (free schemes only) and its type.
+  const depthText = useMemo(() => {
+    if (!issue || !hierarchy || modeOf(hierarchy) !== 'free' || !hierarchy.depthLabels?.length) return null
+    const label = depthLabelAt(hierarchy, issueDepths(issues).get(issue.id) ?? 0)
+    if (label === null) return null
+    const typeName = findType(hierarchy, issue.typeId)?.type.name
+    return typeName ? `${label} · ${typeName}` : label
+  }, [issues, hierarchy, issue])
 
   /** Saves one field. Errors show under that field; the control is disabled meanwhile. */
   async function save(field: string, changes: IssueUpdate, showError = true) {
@@ -149,7 +159,7 @@ export default function IssueDetailsPanel({
 
   const peopleReady = users !== null
   const userList = users ?? []
-  const topLevel = issue && hierarchy ? typesOnLevelAbove(hierarchy, issue.typeId).length === 0 : false
+  const topLevel = issue && hierarchy ? parentTypes(hierarchy, issue.typeId).length === 0 : false
 
   const field = (name: string, label: string, control: ReactNode, htmlFor: string) => (
     <>
@@ -166,6 +176,8 @@ export default function IssueDetailsPanel({
       {issue && (
         <div className="issue-details" key={issue.id}>
           <IssueBreadcrumb ancestors={ancestors} hierarchy={hierarchy} onOpenIssue={onOpenIssue} />
+
+          {depthText && <p className="issue-details__depth">{depthText}</p>}
 
           <EditableText
             id="issue-details-title"

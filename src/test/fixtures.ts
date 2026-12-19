@@ -15,6 +15,8 @@ const type = (id: string, levelId: string, name: string, position: number, isDef
   issueCount: 0,
 })
 
+const strictSettings = { mode: 'strict', maxDepth: null, depthLabels: [] as string[] } as const
+
 export const hierarchy: Hierarchy = {
   levels: [
     { id: 'L0', name: 'Epic level', position: 0, types: [type('t-epic', 'L0', 'Epic', 0)] },
@@ -29,7 +31,14 @@ export const hierarchy: Hierarchy = {
 }
 
 /** The synthetic default scheme: the hierarchy above. */
-export const scheme: HierarchyScheme = { id: 'sch-1', name: 'Default scheme', isDefault: true, projectCount: 2, ...hierarchy }
+export const scheme: HierarchyScheme = {
+  id: 'sch-1',
+  name: 'Default scheme',
+  isDefault: true,
+  projectCount: 2,
+  ...strictSettings,
+  ...hierarchy,
+}
 
 /** A second synthetic scheme with other levels (Phase > Step) and types (Phase, Task). */
 export const otherScheme: HierarchyScheme = {
@@ -37,9 +46,45 @@ export const otherScheme: HierarchyScheme = {
   name: 'Phased scheme',
   isDefault: false,
   projectCount: 0,
+  ...strictSettings,
   levels: [
     { id: 'L20', name: 'Phase', position: 0, types: [type('t2-phase', 'L20', 'Phase', 0)] },
     { id: 'L21', name: 'Step', position: 1, types: [type('t2-task', 'L21', 'Task', 0, true)] },
+  ],
+}
+
+/** A synthetic free scheme (id sch-3): one level "Standard" with the types Task (default), Milestone and Approval. */
+export const freeScheme: HierarchyScheme = {
+  id: 'sch-3',
+  name: 'Free scheme',
+  isDefault: false,
+  projectCount: 0,
+  mode: 'free',
+  maxDepth: null,
+  depthLabels: [],
+  levels: [
+    {
+      id: 'L30',
+      name: 'Standard',
+      position: 0,
+      types: [type('t3-task', 'L30', 'Task', 0, true), type('t3-milestone', 'L30', 'Milestone', 1), type('t3-approval', 'L30', 'Approval', 2)],
+    },
+  ],
+}
+
+/** A synthetic flexible scheme (id sch-4): Epic > Standard > Sub-task. */
+export const flexibleScheme: HierarchyScheme = {
+  id: 'sch-4',
+  name: 'Flexible scheme',
+  isDefault: false,
+  projectCount: 0,
+  mode: 'flexible',
+  maxDepth: null,
+  depthLabels: [],
+  levels: [
+    { id: 'L40', name: 'Epic', position: 0, types: [type('t4-epic', 'L40', 'Epic', 0)] },
+    { id: 'L41', name: 'Standard', position: 1, types: [type('t4-task', 'L41', 'Task', 0, true)] },
+    { id: 'L42', name: 'Sub-task', position: 2, types: [type('t4-sub', 'L42', 'Sub-task', 0)] },
   ],
 }
 

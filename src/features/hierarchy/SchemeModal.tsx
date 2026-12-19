@@ -15,6 +15,7 @@ interface SchemeModalProps {
 
 const FORM_ID = 'scheme-form'
 const EMPTY = 'empty'
+const FREE = 'free'
 
 /** Dialog to create, copy or rename a hierarchy scheme. Remount it (change its `key`) to reset the form. */
 export default function SchemeModal({ open, onClose, mode, onSaved }: SchemeModalProps) {
@@ -41,7 +42,10 @@ export default function SchemeModal({ open, onClose, mode, onSaved }: SchemeModa
       onSaved(
         mode.kind === 'rename'
           ? await renameScheme(mode.scheme.id, name)
-          : await createScheme({ name, ...(source !== EMPTY ? { copyFromId: source } : {}) }),
+          : await createScheme({
+              name,
+              ...(source === FREE ? { mode: 'free' as const } : source !== EMPTY ? { copyFromId: source } : {}),
+            }),
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the scheme')
@@ -94,6 +98,7 @@ export default function SchemeModal({ open, onClose, mode, onSaved }: SchemeModa
                 <option key={scheme.id} value={scheme.id}>Copy of {scheme.name}</option>
               ))}
               <option value={EMPTY}>Empty (one level with the type Task)</option>
+              <option value={FREE}>Free nesting (one type, Task)</option>
             </select>
           </FormField>
         )}

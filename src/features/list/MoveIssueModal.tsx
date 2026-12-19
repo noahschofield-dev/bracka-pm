@@ -36,7 +36,7 @@ export default function MoveIssueModal({ open, issue, issues, hierarchy, onClose
   }
 
   const options = useMemo(
-    () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId, issue.projectId) : []),
+    () => (issue && hierarchy ? parentOptions(issues, hierarchy, issue.typeId, issue.projectId, issue.id) : []),
     [issue, issues, hierarchy],
   )
   const code = issue ? issue.key : ''

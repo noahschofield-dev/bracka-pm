@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { HIERARCHY_NAME_MAX, ISSUE_TYPE_ICONS } from '../../shared/hierarchy.ts'
+import { HIERARCHY_MODES, HIERARCHY_NAME_MAX, ISSUE_TYPE_ICONS, MAX_DEPTH_LIMIT } from '../../shared/hierarchy.ts'
 import { db } from '../db/index.ts'
 import { hierarchyLevel, issueType } from '../db/schema.ts'
 import {
@@ -20,7 +20,7 @@ import {
   validationErrorResponse,
   withHierarchyLock,
 } from '../hierarchy/rules.ts'
-import { createScheme, deleteScheme, loadScheme, loadSchemes, renameScheme, requireScheme } from '../hierarchy/schemes.ts'
+import { createScheme, deleteScheme, loadScheme, loadSchemes, requireScheme, updateScheme } from '../hierarchy/schemes.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
 
 const name = z
@@ -35,8 +35,28 @@ const color = z
   .regex(/^#[0-9a-fA-F]{6}$/, 'Color must be a hex value like #4f46e5')
   .transform((value) => value.toLowerCase())
 
-const createSchemeBody = z.object({ name, copyFromId: z.uuid('Invalid scheme id').optional() })
-const renameSchemeBody = z.object({ name })
+const mode = z.enum(HIERARCHY_MODES, { error: 'Unknown mode' })
+const maxDepthMessage = `Max depth must be a whole number from 1 to ${MAX_DEPTH_LIMIT}`
+const maxDepth = z
+  .number(maxDepthMessage)
+  .int(maxDepthMessage)
+  .min(1, maxDepthMessage)
+  .max(MAX_DEPTH_LIMIT, maxDepthMessage)
+  .nullable()
+const depthLabel = z
+  .string('Depth labels can\'t be empty')
+  .trim()
+  .min(1, "Depth labels can't be empty")
+  .max(HIERARCHY_NAME_MAX, `Depth labels must be ${HIERARCHY_NAME_MAX} characters or fewer`)
+const depthLabels = z.array(depthLabel).max(MAX_DEPTH_LIMIT, `At most ${MAX_DEPTH_LIMIT} depth labels`)
+
+const createSchemeBody = z
+  .object({ name, copyFromId: z.uuid('Invalid scheme id').optional(), mode: mode.optional() })
+  .refine((body) => !(body.copyFromId && body.mode), { message: 'A copy keeps the mode of its source.', path: ['mode'] })
+const updateSchemeBody = z
+  .object({ name, mode, maxDepth, depthLabels })
+  .partial()
+  .refine((body) => Object.keys(body).length > 0, 'Nothing to update')
 const createLevelBody = z.object({ name, position })
 const updateLevelBody = z
   .object({ name, position })
@@ -78,7 +98,7 @@ export const hierarchySchemesRoutes = new Hono<AuthEnv>()
     }
   })
 
-  // Create a scheme: empty (one level, one type) or as a copy of another.
+  // Create a scheme: empty (one level, one type, in the given mode) or as a copy of another.
   .post('/', async (c) => {
     const parsed = createSchemeBody.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return validationErrorResponse(c, parsed.error)
@@ -96,10 +116,10 @@ export const hierarchySchemesRoutes = new Hono<AuthEnv>()
   .patch('/:id', async (c) => {
     try {
       const id = pathId(c.req.param('id'))
-      const parsed = renameSchemeBody.safeParse(await c.req.json().catch(() => null))
+      const parsed = updateSchemeBody.safeParse(await c.req.json().catch(() => null))
       if (!parsed.success) return validationErrorResponse(c, parsed.error)
       const scheme = await withHierarchyLock(async (tx) => {
-        await renameScheme(tx, id, parsed.data.name)
+        await updateScheme(tx, id, parsed.data)
         return loadScheme(tx, id)
       })
       return c.json({ scheme })

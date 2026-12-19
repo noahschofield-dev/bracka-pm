@@ -1,8 +1,9 @@
 import { PlusIcon } from '@phosphor-icons/react'
 import PageButton from '../../components/Buttons/PageButton'
-import { findType, typesOnLevelBelow, type Hierarchy } from '../../../shared/hierarchy.ts'
+import { canHaveChild, findType, maxDepthOf, type Hierarchy } from '../../../shared/hierarchy.ts'
 import { ISSUE_STATUS_LABELS, type Issue, type IssueRollup } from '../../../shared/issue.ts'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
+import { issueDepths } from './issueDepth'
 import { childrenOf } from './issueForm'
 
 interface ChildIssuesProps {
@@ -19,7 +20,9 @@ interface ChildIssuesProps {
 /** Direct children with roll-up progress, and the "Add child issue" button. */
 export default function ChildIssues({ issue, issues, hierarchy, rollup, onOpenIssue, onAddChild, readOnly = false }: ChildIssuesProps) {
   const children = childrenOf(issues, issue.id)
-  const canAdd = !readOnly && hierarchy !== null && typesOnLevelBelow(hierarchy, issue.typeId).length > 0
+  // The depth only matters with a max depth, so it's only worked out then.
+  const depth = hierarchy && maxDepthOf(hierarchy) !== null ? (issueDepths(issues).get(issue.id) ?? 0) : 0
+  const canAdd = !readOnly && hierarchy !== null && canHaveChild(hierarchy, issue.typeId, depth)
   const progress = rollup ? `${rollup.done} of ${rollup.total} done` : null
 
   return (

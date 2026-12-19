@@ -71,6 +71,13 @@ export const HIERARCHY_NAME_MAX = 50
 
 export const HIERARCHY_MODES = ['strict', 'flexible', 'free'] as const
 export type HierarchyMode = (typeof HIERARCHY_MODES)[number]
+export const HIERARCHY_MODE_LABELS: Record<HierarchyMode, string> = {
+  strict: 'Strict',
+  flexible: 'Flexible',
+  free: 'Free',
+}
+/** The largest max depth (levels of items) a free scheme can have, and the most depth labels. */
+export const MAX_DEPTH_LIMIT = 50
 export const CONFLICT_LIST_LIMIT = 50
 
 export interface IssueType {
@@ -95,13 +102,39 @@ export interface HierarchyLevel {
   types: IssueType[]
 }
 
+/** How a scheme checks parents, its optional max depth and its depth labels (the last two are free mode only). */
+export interface HierarchySettings {
+  mode: HierarchyMode
+  /** Levels of items (not the project or section). Null means no limit. */
+  maxDepth: number | null
+  depthLabels: string[]
+}
+
 export interface Hierarchy {
   /** Sorted by position, top level first. */
   levels: HierarchyLevel[]
+  /** A missing mode means strict. */
+  mode?: HierarchyMode
+  maxDepth?: number | null
+  depthLabels?: string[]
+}
+
+/** A hierarchy with its settings, as the server returns it. */
+export type RuledHierarchy = Hierarchy & HierarchySettings
+
+/** The changes `PATCH /api/hierarchy-schemes/:id` accepts. */
+export interface SchemeUpdate {
+  name?: string
+  mode?: HierarchyMode
+  maxDepth?: number | null
+  depthLabels?: string[]
 }
 
 /** A named hierarchy: the levels and types that a project's issues use. `projectCount` includes archived projects. */
 export interface HierarchyScheme extends Hierarchy {
+  mode: HierarchyMode
+  maxDepth: number | null
+  depthLabels: string[]
   id: string
   name: string
   isDefault: boolean
@@ -162,12 +195,29 @@ export function isParentLevel(childLevelIndex: number, parentLevelIndex: number)
   return parentLevelIndex === childLevelIndex - 1
 }
 
-/** The links that would no longer be one level apart under the given type -> level map. */
-export function brokenLinks(links: TypeLink[], levelIndex: Map<string, number>): TypeLink[] {
+export function modeOf(h: Hierarchy): HierarchyMode {
+  return h.mode ?? 'strict'
+}
+
+/** The max depth, which only a free scheme has. */
+export function maxDepthOf(h: Hierarchy): number | null {
+  return modeOf(h) === 'free' ? (h.maxDepth ?? null) : null
+}
+
+/** True when a parent on `parentLevelIndex` may hold a child on `childLevelIndex` in the given mode. */
+export function parentLevelAllowed(mode: HierarchyMode, childLevelIndex: number, parentLevelIndex: number): boolean {
+  if (mode === 'free') return true
+  if (mode === 'flexible') return parentLevelIndex < childLevelIndex
+  return isParentLevel(childLevelIndex, parentLevelIndex)
+}
+
+/** The links that would no longer fit the mode under the given type -> level map. Nothing is broken in free mode. */
+export function brokenLinks(links: TypeLink[], levelIndex: Map<string, number>, mode: HierarchyMode = 'strict'): TypeLink[] {
+  if (mode === 'free') return []
   return links.filter((link) => {
     const child = levelIndex.get(link.childTypeId)
     const parent = levelIndex.get(link.parentTypeId)
-    return child === undefined || parent === undefined || !isParentLevel(child, parent)
+    return child === undefined || parent === undefined || !parentLevelAllowed(mode, child, parent)
   })
 }
 
@@ -191,4 +241,76 @@ export function defaultType(h: Hierarchy): IssueType | null {
     if (type) return type
   }
   return null
+}
+
+/** The types an issue of `typeId` could have as children, in level and then type order. Empty for an unknown type. */
+export function childTypes(h: Hierarchy, typeId: string): IssueType[] {
+  const found = findType(h, typeId)
+  if (!found) return []
+  const mode = modeOf(h)
+  if (mode === 'strict') return typesOnLevelBelow(h, typeId)
+  const levels = mode === 'free' ? h.levels : h.levels.slice(found.levelIndex + 1)
+  return levels.flatMap((level) => level.types)
+}
+
+/** The types an issue of `typeId` could have as a parent, in level and then type order. Empty for an unknown type. */
+export function parentTypes(h: Hierarchy, typeId: string): IssueType[] {
+  const found = findType(h, typeId)
+  if (!found) return []
+  const mode = modeOf(h)
+  if (mode === 'strict') return typesOnLevelAbove(h, typeId)
+  const levels = mode === 'free' ? h.levels : h.levels.slice(0, found.levelIndex)
+  return levels.flatMap((level) => level.types)
+}
+
+/** The type a child gets when it is created under `parentTypeId` without a type of its own. */
+export function defaultChildType(h: Hierarchy, parentTypeId: string): IssueType | null {
+  const found = findType(h, parentTypeId)
+  if (!found) return null
+  const mode = modeOf(h)
+  if (mode === 'free') return defaultType(h)
+  if (mode === 'strict') return h.levels[found.levelIndex + 1]?.types[0] ?? null
+  for (const level of h.levels.slice(found.levelIndex + 1)) {
+    if (level.types.length > 0) return level.types[0]
+  }
+  return null
+}
+
+/** True when an item of `typeId` at `depth` (0 for no parent) can have a child that fits the mode and the max depth. */
+export function canHaveChild(h: Hierarchy, typeId: string, depth: number): boolean {
+  if (childTypes(h, typeId).length === 0) return false
+  const max = maxDepthOf(h)
+  return max === null || depth + 2 <= max
+}
+
+/** Why an issue of `typeId` can't have `parent`, or null when it can (or when the type is unknown). */
+export function parentRefusal(h: Hierarchy, typeId: string, parent: { key: string; typeId: string }): string | null {
+  const type = findType(h, typeId)
+  if (!type) return null
+  const mode = modeOf(h)
+  if (mode === 'free') return null
+  if (type.levelIndex === 0) {
+    return `${type.type.name} issues are on the top level ("${h.levels[0].name}"), so they can't have a parent.`
+  }
+  const parentType = findType(h, parent.typeId)
+  if (parentType && parentLevelAllowed(mode, type.levelIndex, parentType.levelIndex)) return null
+  const parentLevel = parentType ? h.levels[parentType.levelIndex].name : 'unknown'
+  const rule =
+    mode === 'strict'
+      ? `must be on the "${h.levels[type.levelIndex - 1].name}" level`
+      : `must be on a level above "${h.levels[type.levelIndex].name}"`
+  return `${parent.key} is on the "${parentLevel}" level. A ${type.type.name}'s parent ${rule}.`
+}
+
+/** Why a tree `itemLevels` levels deep is too deep for the max depth, or null when it fits. */
+export function depthLimitRefusal(h: Hierarchy, itemLevels: number): string | null {
+  const max = maxDepthOf(h)
+  if (max === null || itemLevels <= max) return null
+  return `That would make the tree ${itemLevels} levels deep. This hierarchy allows at most ${max}.`
+}
+
+/** The label for an item `depth` levels down (0 for no parent). Null unless the scheme is free and has a label there. */
+export function depthLabelAt(h: Hierarchy, depth: number): string | null {
+  if (modeOf(h) !== 'free') return null
+  return h.depthLabels?.[depth] ?? null
 }

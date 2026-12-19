@@ -1,0 +1,178 @@
+@use '../../styles/tokens' as *;
+
+.scheme-rules {
+  margin: 0 0 $space-4;
+
+  &__fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: $space-3;
+    border: 1px solid $color-border;
+    border-radius: $radius-md;
+    background: $color-bg;
+  }
+
+  &__legend {
+    padding: 0 $space-2;
+    color: $color-ink;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+
+  &__modes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: $space-2;
+  }
+
+  &__card {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-content: start;
+    gap: $space-1 $space-2;
+    min-width: 0;
+    padding: $space-3;
+    border: 1px solid $color-border;
+    border-radius: $radius-md;
+    cursor: pointer;
+
+    input {
+      margin: 0.15rem 0 0;
+    }
+
+    &:focus-within {
+      outline: 2px solid $color-primary;
+      outline-offset: 1px;
+    }
+
+    &.is-selected {
+      border-color: $color-primary;
+      background: $color-primary-tint;
+    }
+
+    .mode-diagram {
+      grid-column: 1 / -1;
+      max-width: 100%;
+      height: auto;
+    }
+  }
+
+  &__card-name {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: $color-ink;
+  }
+
+  &__card-text {
+    grid-column: 1 / -1;
+    color: $color-text-muted;
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  &__free {
+    display: flex;
+    flex-direction: column;
+    gap: $space-2;
+    margin-top: $space-3;
+  }
+
+  &__max-depth {
+    max-width: 8rem;
+  }
+
+  &__hint {
+    margin: 0;
+    color: $color-text-muted;
+    font-size: 0.75rem;
+  }
+
+  &__labels {
+    display: flex;
+    flex-direction: column;
+    gap: $space-2;
+  }
+
+  &__labels-title {
+    color: $color-ink;
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  &__label-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $space-2;
+
+    .form-control {
+      flex: 1 1 8rem;
+      min-width: 0;
+    }
+  }
+
+  &__label-name {
+    flex: 0 0 4.5rem;
+    color: $color-text-muted;
+    font-size: 0.75rem;
+  }
+
+  &__label-error {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+
+  &__add-label {
+    align-self: flex-start;
+  }
+
+  &__note {
+    margin: $space-3 0 0;
+    padding: $space-2 $space-3;
+    border-radius: $radius-md;
+    background: $color-warning-tint;
+    color: $color-warning;
+    font-size: 0.8125rem;
+  }
+
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $space-2;
+    margin-top: $space-3;
+  }
+}
+
+// The mode diagrams: bars for levels, lines for the parent links.
+.mode-diagram {
+  &__bar {
+    fill: $color-gray-300;
+
+    &--1 {
+      fill: $color-primary;
+    }
+
+    &--2 {
+      fill: $color-info;
+    }
+
+    &--3 {
+      fill: $color-ok;
+    }
+  }
+
+  // Free mode: no levels, so every bar has the same color.
+  &--free &__bar {
+    fill: $color-primary;
+  }
+
+  &__link {
+    fill: none;
+    stroke: $color-text-muted;
+    stroke-width: 1.5;
+
+    &--skip {
+      stroke-dasharray: 3 2;
+    }
+  }
+}

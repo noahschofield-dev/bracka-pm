@@ -16,6 +16,9 @@ const deep: HierarchyScheme = {
   name: longName,
   isDefault: false,
   projectCount: 1,
+  mode: 'strict',
+  maxDepth: null,
+  depthLabels: [],
   levels: Array.from({ length: 10 }, (_, i) => ({ id: `d${i}`, name: `Level ${i + 1}`, position: i, types: [] })),
 }
 

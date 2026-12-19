@@ -7,24 +7,30 @@ import type { z } from 'zod'
 import type { ApiErrorBody } from '../../shared/api.ts'
 import {
   brokenLinks,
+  defaultChildType,
   defaultType,
+  depthLimitRefusal,
   findType,
-  isParentLevel,
   levelIndexByType,
+  maxDepthOf,
+  modeOf,
+  parentLevelAllowed,
+  parentRefusal,
   type Hierarchy,
   type HierarchyConflicts,
   type HierarchyLevel,
   type IssueRef,
   type IssueType,
   type IssueTypeIconName,
+  type RuledHierarchy,
   type TypeLink,
   CONFLICT_LIST_LIMIT,
 } from '../../shared/hierarchy.ts'
 import { issueKey } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
-import { hierarchyLevel, issue, issueProject, issueType, project, projectSection } from '../db/schema.ts'
-import { conflictsFor, getAncestors, rankOrder, type Executor, type IssueRow } from './queries.ts'
+import { hierarchyLevel, hierarchyScheme, issue, issueProject, issueType, project, projectSection } from '../db/schema.ts'
+import { conflictsFor, getAncestors, rankOrder, subtreeLevels, type Executor, type IssueRow } from './queries.ts'
 
 /** The Postgres advisory lock that serializes every hierarchy and tree write. */
 export const HIERARCHY_LOCK_KEY = 7_203_117
@@ -80,8 +86,12 @@ export function ruleError(message: string, field?: string): HierarchyRuleError {
 // ---------------------------------------------------------------------------------------
 // Loading
 
-/** The levels, types and issue counts of one scheme. */
-export async function loadHierarchy(executor: Executor, schemeId: string): Promise<Hierarchy> {
+/** The levels, types, issue counts and nesting settings of one scheme. */
+export async function loadHierarchy(executor: Executor, schemeId: string): Promise<RuledHierarchy> {
+  const [scheme] = await executor
+    .select({ mode: hierarchyScheme.mode, maxDepth: hierarchyScheme.maxDepth, depthLabels: hierarchyScheme.depthLabels })
+    .from(hierarchyScheme)
+    .where(eq(hierarchyScheme.id, schemeId))
   const levels = await executor
     .select()
     .from(hierarchyLevel)
@@ -113,7 +123,12 @@ export async function loadHierarchy(executor: Executor, schemeId: string): Promi
             ),
           )
           .groupBy(issue.typeId)
-  return { levels: buildLevels(levels, types, new Map(counts.map((row) => [row.typeId, row.count]))) }
+  return {
+    levels: buildLevels(levels, types, new Map(counts.map((row) => [row.typeId, row.count]))),
+    mode: scheme?.mode ?? 'strict',
+    maxDepth: scheme?.maxDepth ?? null,
+    depthLabels: scheme?.depthLabels ?? [],
+  }
 }
 
 /** Joins level and type rows (both already sorted by position) into the shape the API returns. */
@@ -146,7 +161,7 @@ export function buildLevels(
 }
 
 /** The hierarchy of the scheme a project uses. A project that doesn't exist is a 400 on `projectId`. */
-export async function loadProjectHierarchy(executor: Executor, projectId: string): Promise<Hierarchy> {
+export async function loadProjectHierarchy(executor: Executor, projectId: string): Promise<RuledHierarchy> {
   const [row] = await executor.select({ schemeId: project.schemeId }).from(project).where(eq(project.id, projectId))
   if (!row) throw ruleError('Project not found', 'projectId')
   return loadHierarchy(executor, row.schemeId)
@@ -227,28 +242,32 @@ export async function linkedConflicts(
 // ---------------------------------------------------------------------------------------
 // Issue rules
 
-/** D1: a parent must sit on the level directly above, and top-level issues have no parent. */
+/** D1: a parent must fit the scheme's mode, and top-level issues have no parent (unless the scheme is free). */
 export function assertParentAllowed(
   h: Hierarchy,
   typeId: string,
   parent: { key: string; typeId: string },
 ): void {
-  const type = findType(h, typeId)
-  if (!type) throw ruleError('Issue type not found', 'typeId')
-  if (type.levelIndex === 0) {
-    throw ruleError(
-      `${type.type.name} issues are on the top level ("${h.levels[0].name}"), so they can't have a parent.`,
-      'parentId',
-    )
-  }
-  const parentType = findType(h, parent.typeId)
-  if (!parentType || !isParentLevel(type.levelIndex, parentType.levelIndex)) {
-    const parentLevel = parentType ? h.levels[parentType.levelIndex].name : 'unknown'
-    throw ruleError(
-      `${parent.key} is on the "${parentLevel}" level. A ${type.type.name}'s parent must be on the "${h.levels[type.levelIndex - 1].name}" level.`,
-      'parentId',
-    )
-  }
+  if (!findType(h, typeId)) throw ruleError('Issue type not found', 'typeId')
+  const refusal = parentRefusal(h, typeId, parent)
+  if (refusal) throw ruleError(refusal, 'parentId')
+}
+
+/**
+ * I17: with a max depth, the tree under `parentId` must stay within it. `subjectId` is the issue being
+ * moved (its subtree counts). Without a max depth this returns without a query.
+ */
+export async function assertDepthAllowed(
+  executor: Executor,
+  h: Hierarchy,
+  parentId: string,
+  subjectId?: string,
+): Promise<void> {
+  if (maxDepthOf(h) === null) return
+  const parentLevel = (await getAncestors(executor, parentId)).length + 1
+  const below = subjectId ? await subtreeLevels(executor, subjectId) : 1
+  const refusal = depthLimitRefusal(h, parentLevel + below)
+  if (refusal) throw ruleError(refusal, 'parentId')
 }
 
 /** An issue can't be its own parent or sit under one of its own descendants. */
@@ -307,7 +326,7 @@ export async function sectionForParent(
   return first.id
 }
 
-/** D4: changing to a type on another level must leave the parent and every child one level apart. */
+/** D4: changing to a type on another level must leave the parent and every child on levels that fit the mode. */
 export async function assertTypeChangeAllowed(
   executor: Executor,
   h: Hierarchy,
@@ -317,8 +336,10 @@ export async function assertTypeChangeAllowed(
 ): Promise<void> {
   const target = findType(h, newTypeId)
   if (!target) throw ruleError('Issue type not found', 'typeId')
+  const mode = modeOf(h)
+  if (mode === 'free') return
   const parentType = parent ? findType(h, parent.typeId) : null
-  const parentBroken = !!parent && (!parentType || !isParentLevel(target.levelIndex, parentType.levelIndex))
+  const parentBroken = !!parent && (!parentType || !parentLevelAllowed(mode, target.levelIndex, parentType.levelIndex))
 
   const children = await executor
     .select({ id: issue.id, number: issue.number, title: issue.title, typeId: issue.typeId })
@@ -327,17 +348,17 @@ export async function assertTypeChangeAllowed(
     .orderBy(asc(issue.number))
   const brokenChildren = children.filter((child) => {
     const childType = findType(h, child.typeId)
-    return !childType || !isParentLevel(childType.levelIndex, target.levelIndex)
+    return !childType || !parentLevelAllowed(mode, childType.levelIndex, target.levelIndex)
   })
   if (!parentBroken && brokenChildren.length === 0) return
 
   const parts: string[] = []
-  if (parentBroken && parent) parts.push(`its parent ${issueKey(parent.projectKey, parent.number)} would no longer be one level up`)
+  if (parentBroken && parent) parts.push(`its parent ${issueKey(parent.projectKey, parent.number)} would no longer be ${mode === 'strict' ? 'one level up' : 'on a level above'}`)
   if (brokenChildren.length > 0) {
     const keys = brokenChildren.slice(0, 5).map((child) => issueKey(subject.projectKey, child.number))
     const more = brokenChildren.length - keys.length
     parts.push(
-      `${plural(brokenChildren.length, 'child issue')} would no longer be one level down (${keys.join(', ')}${more > 0 ? `, and ${more} more` : ''})`,
+      `${plural(brokenChildren.length, 'child issue')} would no longer be ${mode === 'strict' ? 'one level down' : 'on a level below'} (${keys.join(', ')}${more > 0 ? `, and ${more} more` : ''})`,
     )
   }
   const refs: IssueRef[] = [
@@ -380,20 +401,29 @@ export async function resolveCreateType(
     if (!found) throw ruleError('Issue type not found', 'typeId')
     type = found.type
   } else if (parent) {
-    const parentType = findType(h, parent.typeId)
-    const below = parentType ? h.levels[parentType.levelIndex + 1] : undefined
-    if (!below) {
-      throw ruleError(`${issueKey(parent.projectKey, parent.number)} is on the bottom level, so it can't have child issues.`, 'parentId')
+    const next = defaultChildType(h, parent.typeId)
+    if (next) {
+      type = next
+    } else {
+      if (modeOf(h) === 'free') throw new Error('The hierarchy has no default issue type')
+      const parentType = findType(h, parent.typeId)
+      const below = parentType ? h.levels[parentType.levelIndex + 1] : undefined
+      if (!parentType || !below) {
+        throw ruleError(`${issueKey(parent.projectKey, parent.number)} is on the bottom level, so it can't have child issues.`, 'parentId')
+      }
+      if (modeOf(h) === 'strict') throw ruleError(`The "${below.name}" level has no issue types yet.`, 'typeId')
+      throw ruleError(`No level below "${h.levels[parentType.levelIndex].name}" has issue types yet.`, 'typeId')
     }
-    if (below.types.length === 0) throw ruleError(`The "${below.name}" level has no issue types yet.`, 'typeId')
-    type = below.types[0]
   } else {
     const fallback = defaultType(h)
     if (!fallback) throw new Error('The hierarchy has no default issue type')
     type = fallback
   }
 
-  if (parent) assertParentAllowed(h, type.id, { key: issueKey(parent.projectKey, parent.number), typeId: parent.typeId })
+  if (parent) {
+    assertParentAllowed(h, type.id, { key: issueKey(parent.projectKey, parent.number), typeId: parent.typeId })
+    await assertDepthAllowed(executor, h, parent.id)
+  }
   return { typeId: type.id, parentId: parent?.id ?? null }
 }
 
@@ -433,7 +463,10 @@ export async function checkIssueUpdate(
       typeId: parent.typeId,
     })
   }
-  if (typeof body.parentId === 'string') await assertNoExtraProjects(executor, current)
+  if (typeof body.parentId === 'string') {
+    await assertDepthAllowed(executor, h, body.parentId, current.id)
+    await assertNoExtraProjects(executor, current)
+  }
   // The section to write with the parent. Undefined when the body doesn't change the parent.
   return body.parentId === undefined ? {} : { sectionId: await sectionForParent(executor, current, body.parentId) }
 }
@@ -503,10 +536,12 @@ export async function planMove(
     if (!parent) throw ruleError('Parent issue not found', 'parentId')
     assertSameProject(current.projectId, parent, 'parentId', 'parent')
     await assertNoCycle(executor, current, body.parentId)
-    assertParentAllowed(await loadProjectHierarchy(executor, current.projectId), current.typeId, {
+    const h = await loadProjectHierarchy(executor, current.projectId)
+    assertParentAllowed(h, current.typeId, {
       key: issueKey(parent.projectKey, parent.number),
       typeId: parent.typeId,
     })
+    await assertDepthAllowed(executor, h, body.parentId, current.id)
     await assertNoExtraProjects(executor, current)
   }
   const sectionId = await sectionForParent(executor, current, targetParentId)
@@ -642,6 +677,7 @@ export async function checkLevelInsert(
   const n = h.levels.length
   if (position > n) throw outOfRange()
   if (position === 0 || position === n) return
+  if (modeOf(h) !== 'strict') return
   const upper = h.levels[position - 1]
   const lower = h.levels[position]
   const upperIds = new Set(upper.types.map((t) => t.id))
@@ -668,11 +704,12 @@ export async function checkLevelMove(
   if (position > h.levels.length - 1) throw outOfRange()
   const reordered = moveItem(h.levels, level.position, position)
   const indexes = levelIndexByType({ levels: reordered })
-  const broken = brokenLinks(await loadTypeLinks(executor, childInScheme(schemeId)), indexes)
+  const mode = modeOf(h)
+  const broken = brokenLinks(await loadTypeLinks(executor, childInScheme(schemeId)), indexes, mode)
   if (broken.length === 0) return
   const conflicts = await linkedConflicts(executor, { child: broken }, childInScheme(schemeId))
   throw new HierarchyRuleError(
-    `Can't move the "${level.name}" level there: ${plural(conflicts.count, 'issue')} would no longer be one level below their parent. Remove those parent links first.`,
+    `Can't move the "${level.name}" level there: ${plural(conflicts.count, 'issue')} would no longer be ${mode === 'strict' ? 'one level' : 'on a level'} below their parent. Remove those parent links first.`,
     { conflicts },
   )
 }
@@ -712,7 +749,8 @@ export async function checkTypeMove(
   if (target.id === type.levelId) return
   const indexes = levelIndexByType(h)
   indexes.set(type.id, target.position)
-  const broken = brokenLinks(await loadTypeLinks(executor, childInScheme(schemeId)), indexes).filter(
+  const mode = modeOf(h)
+  const broken = brokenLinks(await loadTypeLinks(executor, childInScheme(schemeId)), indexes, mode).filter(
     (l) => l.childTypeId === type.id || l.parentTypeId === type.id,
   )
   if (broken.length === 0) return
@@ -725,7 +763,7 @@ export async function checkTypeMove(
     childInScheme(schemeId),
   )
   throw new HierarchyRuleError(
-    `Can't move the "${type.name}" type to "${target.name}": ${plural(conflicts.count, 'issue')} of that type have a parent or child issues that would no longer be one level apart. Remove those links first.`,
+    `Can't move the "${type.name}" type to "${target.name}": ${plural(conflicts.count, 'issue')} of that type have a parent or child issues that would no longer be ${mode === 'strict' ? 'one level apart' : 'on the right levels'}. Remove those links first.`,
     { conflicts },
   )
 }

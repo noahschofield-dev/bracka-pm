@@ -14,7 +14,7 @@ export const hierarchyScheme = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     name: text('name').notNull(),
-    // Phase 2 reads mode, max_depth and depth_labels. Today every scheme is strict and nothing uses them.
+    // mode says how parents are checked. max_depth and depth_labels are only for free mode (null and [] otherwise).
     mode: hierarchyMode('mode').notNull().default('strict'),
     maxDepth: integer('max_depth'),
     depthLabels: jsonb('depth_labels').$type<string[]>().notNull().default([]),

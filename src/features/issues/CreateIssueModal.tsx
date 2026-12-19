@@ -3,10 +3,11 @@ import PageButton from '../../components/Buttons/PageButton'
 import FormField from '../../components/FormField/FormField'
 import Modal from '../../components/Modal/Modal'
 import {
+  childTypes,
+  defaultChildType,
   defaultType,
   findType,
-  typesOnLevelAbove,
-  typesOnLevelBelow,
+  parentTypes,
   type HierarchyScheme,
 } from '../../../shared/hierarchy.ts'
 import {
@@ -115,13 +116,15 @@ export default function CreateIssueModal({
   const allowedTypeIds = useMemo(
     () =>
       initialHierarchy && presetParent
-        ? typesOnLevelBelow(initialHierarchy, presetParent.typeId).map((t) => t.id)
+        ? childTypes(initialHierarchy, presetParent.typeId).map((t) => t.id)
         : undefined,
     [initialHierarchy, presetParent],
   )
 
   const [initial] = useState<FormValues>(() => {
-    const first = allowedTypeIds?.[0]
+    const first =
+      (initialHierarchy && presetParent ? defaultChildType(initialHierarchy, presetParent.typeId)?.id : undefined) ??
+      allowedTypeIds?.[0]
     return {
       // A child is always in its parent's project.
       projectId: presetParent?.projectId ?? project.id,
@@ -253,7 +256,7 @@ export default function CreateIssueModal({
     () => (hierarchy && values.typeId ? parentOptions(parentSource, hierarchy, values.typeId, values.projectId) : []),
     [hierarchy, parentSource, values.typeId, values.projectId],
   )
-  const topLevel = hierarchy !== null && values.typeId !== '' && typesOnLevelAbove(hierarchy, values.typeId).length === 0
+  const topLevel = hierarchy !== null && values.typeId !== '' && parentTypes(hierarchy, values.typeId).length === 0
   const typeKnown = hierarchy !== null && findType(hierarchy, values.typeId) !== null
   const peopleReady = users !== null
   const meId = currentUser?.id ?? null

@@ -62,7 +62,7 @@ export interface Issue {
   status: IssueStatus
   /** The issue's type (see shared/hierarchy.ts). Its level is the type's level. */
   typeId: string
-  /** The parent issue, which sits on the level directly above. Null when there is none. */
+  /** The parent issue, on a level that fits the scheme's mode (one level up in strict mode). Null when there is none. */
   parentId: string | null
   /** Fractional order key (see shared/rank.ts). Compare with plain string order. This is the order in the home project. */
   rank: string
