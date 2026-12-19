@@ -11,11 +11,12 @@ import {
   type Workflow,
   type WorkflowStatus,
 } from '../../shared/workflow.ts'
-import { issue, project, workflow, workflowStatus } from '../db/schema.ts'
+import { issue, project, workflow, workflowStatus, workflowTransition } from '../db/schema.ts'
 import { conflictsFor, type Executor } from '../hierarchy/queries.ts'
 import { HierarchyRuleError, moveItem, plural, ruleError, type Tx } from '../hierarchy/rules.ts'
 import { nameList } from '../hierarchy/schemes.ts'
 import { DEFAULT_STATUSES, insertStatuses, type StatusSeed } from './defaults.ts'
+import { loadTransitions } from './transitions.ts'
 
 type WorkflowRow = typeof workflow.$inferSelect
 type StatusRow = typeof workflowStatus.$inferSelect
@@ -41,6 +42,7 @@ export async function loadWorkflows(executor: Executor): Promise<Workflow[]> {
     .select({ workflowId: project.workflowId, count: sql<number>`count(*)::int` })
     .from(project)
     .groupBy(project.workflowId)
+  const transitions = await loadTransitions(executor)
   const countByStatus = new Map(issueCounts.map((row) => [row.statusId, row.count]))
   const projectsByWorkflow = new Map(projectCounts.map((row) => [row.workflowId, row.count]))
   return workflows.map((row) => ({
@@ -49,6 +51,8 @@ export async function loadWorkflows(executor: Executor): Promise<Workflow[]> {
     isDefault: row.isDefault,
     projectCount: projectsByWorkflow.get(row.id) ?? 0,
     statuses: statuses.filter((status) => status.workflowId === row.id).map((status) => toStatus(status, countByStatus.get(status.id) ?? 0)),
+    enforceTransitions: row.enforceTransitions,
+    transitions: transitions.get(row.id) ?? [],
   }))
 }
 
@@ -65,12 +69,15 @@ export async function loadWorkflow(executor: Executor, id: string): Promise<Work
     .groupBy(issue.statusId)
   const [used] = await executor.select({ count: sql<number>`count(*)::int` }).from(project).where(eq(project.workflowId, id))
   const countByStatus = new Map(counts.map((entry) => [entry.statusId, entry.count]))
+  const transitions = await loadTransitions(executor, id)
   return {
     id: row.id,
     name: row.name,
     isDefault: row.isDefault,
     projectCount: used.count,
     statuses: statuses.map((status) => toStatus(status, countByStatus.get(status.id) ?? 0)),
+    enforceTransitions: row.enforceTransitions,
+    transitions: transitions.get(id) ?? [],
   }
 }
 
@@ -110,17 +117,31 @@ function assertStatusNameFree(statuses: { id: string; name: string }[], name: st
   }
 }
 
-/** Creates a workflow: the starter statuses, or a copy of another workflow's (with new ids). Never the default. Returns its id. */
+/**
+ * Creates a workflow: the starter statuses, or a copy of another workflow's (with new ids, and its
+ * transitions between them and whether they're enforced). Never the default. Returns its id.
+ */
 export async function createWorkflow(tx: Tx, input: { name: string; copyFromId?: string }): Promise<string> {
   await assertWorkflowNameFree(tx, input.name)
   let statuses: readonly StatusSeed[] = DEFAULT_STATUSES
+  let source: Workflow | null = null
   if (input.copyFromId) {
-    const source = await loadWorkflow(tx, input.copyFromId)
+    source = await loadWorkflow(tx, input.copyFromId)
     if (!source) throw ruleError('Workflow not found', 'copyFromId')
     statuses = source.statuses.map((status) => ({ name: status.name, category: status.category, color: status.color }))
   }
-  const [row] = await tx.insert(workflow).values({ name: input.name, isDefault: false }).returning({ id: workflow.id })
-  await insertStatuses(tx, row.id, statuses)
+  const [row] = await tx
+    .insert(workflow)
+    .values({ name: input.name, isDefault: false, enforceTransitions: source?.enforceTransitions ?? false })
+    .returning({ id: workflow.id })
+  const newIds = await insertStatuses(tx, row.id, statuses)
+  if (source && source.transitions.length > 0) {
+    // The statuses are copied in position order, so the n-th old status maps to the n-th new id.
+    const newIdByOld = new Map([...source.statuses].sort((a, b) => a.position - b.position).map((status, index) => [status.id, newIds[index]]))
+    await tx
+      .insert(workflowTransition)
+      .values(source.transitions.map((pair) => ({ fromStatusId: newIdByOld.get(pair.fromId)!, toStatusId: newIdByOld.get(pair.toId)! })))
+  }
   return row.id
 }
 

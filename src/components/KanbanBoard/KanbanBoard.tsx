@@ -18,7 +18,7 @@ import type { ProjectSection } from '../../../shared/project.ts'
 import type { UserSummary } from '../../../shared/user.ts'
 import type { Workflow } from '../../../shared/workflow.ts'
 import { StatusDot } from '../../features/workflows/StatusBadge'
-import { columnFor, dropStatus } from '../../features/workflows/workflows'
+import { columnFor, dropRefusal, dropStatus } from '../../features/workflows/workflows'
 import { UNASSIGNED_KEY } from './assignee'
 import { buildCardRecords, UNKNOWN_SECTION_KEY } from './cardRecords'
 import IssueCard, { type CardRecord } from './IssueCard'
@@ -43,7 +43,7 @@ interface KanbanBoardProps {
   workflows: Workflow[]
   /** Called after the user drags a card into another column, with the status to save. */
   onMoveIssue: (issueId: string, statusId: string) => void
-  /** Called when a drop was refused: the card's own workflow has no status that fits the column. The card goes back. */
+  /** Called when a drop was refused: the card's own workflow has no status that fits the column, or doesn't allow the move. The card goes back. */
   onMoveRefused: (issueId: string, columnId: string) => void
   /** Called when a card is clicked. */
   onOpenIssue: (issueId: string) => void
@@ -101,6 +101,13 @@ function nameColumns(root: Element, names: ReadonlyMap<string, string>) {
     const name = names.get(list.closest('[data-key]')?.getAttribute('data-key') ?? '')
     if (name !== undefined && list.getAttribute('aria-label') !== name) list.setAttribute('aria-label', name)
   })
+}
+
+/** Marks a column that a dragged card can't be dropped in (see onDragStart). */
+const REFUSED_CLASS = 'is-drop-refused'
+
+function clearRefusedColumns(root: Element) {
+  root.querySelectorAll(`.${REFUSED_CLASS}`).forEach((element) => element.classList.remove(REFUSED_CLASS))
 }
 
 /** Names a lane's toggle after the lane (Syncfusion names it after the raw key) and says whether it is open. */
@@ -214,7 +221,33 @@ export default function KanbanBoard({
     return issue ? dropStatus(issue, String(record.columnId), workflowsRef.current, workflow) : null
   }
 
+  // While a card is dragged, mark the columns it can't be dropped in. The classes are set on the DOM and not
+  // through React state, because a re-render during a drag could rebuild the board. Syncfusion's own
+  // `transitionColumns` isn't used: it is set per column, so it can't treat a card of another workflow
+  // differently, and it removes the drop target, so dragStop couldn't say why the drop was refused.
+  // Only header cells and the column cells of content rows are marked: cards and swimlane rows carry the same data-key.
+  function onDragStart(args: DragEventArgs) {
+    const root = boardRef.current?.element
+    if (!root) return
+    clearRefusedColumns(root)
+    const refused = new Set<string>()
+    for (const record of args.data ?? []) {
+      const issue = issuesRef.current.find((candidate) => candidate.id === record.id)
+      if (!issue) continue
+      const own = columnFor(issue, workflowsRef.current, workflow)
+      for (const status of workflow.statuses) {
+        if (status.id !== own && dropRefusal(issue, status.id, workflowsRef.current, workflow) !== null) refused.add(status.id)
+      }
+    }
+    if (refused.size === 0) return
+    root.querySelectorAll<HTMLElement>('.e-header-cells, .e-content-row:not(.e-swimlane-row) > .e-content-cells').forEach((cell) => {
+      if (refused.has(cell.getAttribute('data-key') ?? '')) cell.classList.add(REFUSED_CLASS)
+    })
+  }
+
   function onDragStop(args: DragEventArgs) {
+    // The marks go after every drop, refused drop and Escape (which ends here with no data).
+    if (boardRef.current?.element) clearRefusedColumns(boardRef.current.element)
     for (const record of args.data) {
       const issue = issuesRef.current.find((candidate) => candidate.id === record.id)
       if (!issue) {
@@ -227,7 +260,7 @@ export default function KanbanBoard({
         args.cancel = true
         return
       }
-      if (statusFor(record) === null) {
+      if (dropRefusal(issue, target, workflowsRef.current, workflow) !== null) {
         args.cancel = true
         onMoveRefused(issue.id, target)
         return
@@ -280,6 +313,7 @@ export default function KanbanBoard({
         {...(swimlanes ? { swimlaneSettings: swimlanes } : {})}
         queryCellInfo={onQueryCellInfo}
         cardSettings={{ headerField: 'id', contentField: 'title', template: IssueCard }}
+        dragStart={onDragStart}
         dragStop={onDragStop}
         dataBound={onDataBound}
         actionComplete={onActionComplete}

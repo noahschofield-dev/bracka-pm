@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { otherWorkflow, workflow } from '../../test/fixtures'
-import { columnFor, dropStatus, listedWorkflows, statusView, workflowById, workflowOfStatus } from './workflows'
+import { otherWorkflow, strictWorkflow, workflow } from '../../test/fixtures'
+import { columnFor, dropRefusal, dropStatus, listedWorkflows, statusView, workflowById, workflowOfStatus } from './workflows'
 
 const all = [workflow, otherWorkflow]
 const own = { statusId: 'st-progress', statusCategory: 'in_progress' as const }
@@ -104,5 +104,67 @@ describe('E38: dropStatus', () => {
   it('null for an unknown column, or when workflows are not loaded', () => {
     expect(dropStatus(foreignProgress, 'nope', all, workflow)).toBeNull()
     expect(dropStatus(foreignProgress, 'st-done', null, workflow)).toBeNull()
+  })
+})
+
+describe('dropRefusal (E21, E23)', () => {
+  const strictOther = {
+    ...otherWorkflow,
+    name: 'Content',
+    enforceTransitions: true,
+    transitions: [
+      { fromId: 'st2-draft', toId: 'st2-review' },
+      { fromId: 'st2-review', toId: 'st2-published' },
+    ],
+  }
+  const item = (statusId: string, statusCategory: 'todo' | 'in_progress' | 'done') => ({ key: 'BRK-4', statusId, statusCategory })
+
+  it('E21: null when the rule is off', () => {
+    expect(dropRefusal(item('st-todo', 'todo'), 'st-done', all, workflow)).toBeNull()
+  })
+
+  it('E21: null for an allowed move and for a drop on the same column', () => {
+    const board = strictWorkflow
+    expect(dropRefusal(item('st-todo', 'todo'), 'st-progress', [board], board)).toBeNull()
+    expect(dropRefusal(item('st-progress', 'in_progress'), 'st-done', [board], board)).toBeNull()
+    expect(dropRefusal(item('st-todo', 'todo'), 'st-todo', [board], board)).toBeNull()
+  })
+
+  it('E21: the transition message, with the status names of the card\'s workflow, for a refused move', () => {
+    const board = strictWorkflow
+    expect(dropRefusal(item('st-todo', 'todo'), 'st-done', [board], board)).toBe(
+      `The workflow "${board.name}" doesn't allow moving BRK-4 (To do) to "Done".`,
+    )
+    // Direction matters: In progress to Done is listed, Done to In progress is not.
+    expect(dropRefusal(item('st-done', 'done'), 'st-progress', [board], board)).toBe(
+      `The workflow "${board.name}" doesn't allow moving BRK-4 (Done) to "In progress".`,
+    )
+  })
+
+  it('E23: an item of another workflow follows its own workflow, and the message uses that workflow\'s names', () => {
+    // The board's workflow has the rule off; the item's own workflow refuses Draft -> Published.
+    expect(dropRefusal(item('st2-draft', 'todo'), 'st-done', [workflow, strictOther], workflow)).toBe(
+      'The workflow "Content" doesn\'t allow moving BRK-4 (Draft) to "Published".',
+    )
+    expect(dropRefusal(item('st2-draft', 'todo'), 'st-progress', [workflow, strictOther], workflow)).toBeNull()
+  })
+
+  it('E23: the board\'s rule does not apply to an item of another workflow', () => {
+    const board = strictWorkflow
+    // To do -> Done is refused on the board's workflow, but the foreign item's workflow has the rule off.
+    expect(dropRefusal(item('st2-draft', 'todo'), 'st-done', [board, otherWorkflow], board)).toBeNull()
+  })
+
+  it('E23: no matching status in the item\'s workflow -> today\'s message', () => {
+    const noProgress = { ...otherWorkflow, statuses: otherWorkflow.statuses.filter((s) => s.category !== 'in_progress') }
+    expect(dropRefusal(item('st2-published', 'done'), 'st-progress', [workflow, noProgress], workflow)).toBe(
+      `BRK-4 uses the workflow "${otherWorkflow.name}", which has no status that matches "In progress".`,
+    )
+  })
+
+  it('today\'s message when the workflows are not loaded or the column is unknown', () => {
+    expect(dropRefusal(item('st2-draft', 'todo'), 'st-done', null, workflow)).toBe(
+      'BRK-4 uses the workflow "of its project", which has no status that matches "Done".',
+    )
   })
 })

@@ -119,7 +119,7 @@ type MoveHow = 'up' | 'down' | 'drop' | 'menu' | 'modal' | 'promote'
 export default function ListPage() {
   const project = useCurrentProject()
   const { projects } = useProjects()
-  const { schemes, hierarchyError, workflows, workflowsError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
+  const { schemes, hierarchyError, workflows, workflowsError, reloadWorkflows, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
   const { issues, loading, error, reload, addIssue, updateIssue, moveIssue, promoteIssue, moveToProject, bulkUpdate } =
     useIssues(project.id, workflows)
   // An archived project can be read but not changed.
@@ -268,6 +268,8 @@ export default function ListPage() {
       const saved = await updateIssue(id, changes)
       if (changes.labels) addLabels(saved.labels)
     } catch (err) {
+      // A refused status change may mean this page's workflow rules are out of date.
+      if (changes.statusId !== undefined) void reloadWorkflows()
       setAlert(`Couldn't save ${codeOf(id)}: ${errorText(err, 'Unknown error')}`)
     } finally {
       const next = new Set(store.get().savingCells)
@@ -384,7 +386,13 @@ export default function ListPage() {
   }
 
   async function onBulkApply(input: BulkIssueUpdate) {
-    const saved = await bulkUpdate(input)
+    let saved: Issue[]
+    try {
+      saved = await bulkUpdate(input)
+    } catch (err) {
+      if (input.statusId !== undefined) void reloadWorkflows()
+      throw err
+    }
     pin(...input.ids)
     if (input.addLabels) addLabels(input.addLabels)
     setBulkOpen(false)

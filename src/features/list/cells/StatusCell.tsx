@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import StatusBadge, { StatusDot } from '../../workflows/StatusBadge'
+import { allowedStatuses } from '../../../../shared/workflow.ts'
 import { workflowOfStatus } from '../../workflows/workflows'
 import { OptionSelect } from '../../issues/fields'
 import { useListStore } from '../listStore'
@@ -17,16 +18,18 @@ function IssueStatus({ row, store }: IssueCellProps) {
   const editing = useIsEditing(row, store, 'status')
   const workflows = useListStore(store, (s) => s.workflows)
   const loading = useListStore(store, (s) => s.workflowsLoading ?? false)
-  // The choices are the statuses of the row's own workflow, which may not be the open project's.
-  const options = useMemo(
-    () =>
-      workflowOfStatus(workflows, row.statusId)?.statuses.map((status) => ({
+  // The choices are the statuses of the row's own workflow (which may not be the open project's) that
+  // its transitions allow from the current status, the current status included.
+  const options = useMemo(() => {
+    const own = workflowOfStatus(workflows, row.statusId)
+    return (
+      own && allowedStatuses(own, [row.statusId]).map((status) => ({
         value: status.id,
         label: status.name,
         icon: <StatusDot color={status.color} />,
-      })) ?? null,
-    [workflows, row.statusId],
-  )
+      }))
+    ) || null
+  }, [workflows, row.statusId])
   if (!editing || !options) {
     return (
       <CellDisplay row={row} store={store} column="status" valueText={row.statusName}

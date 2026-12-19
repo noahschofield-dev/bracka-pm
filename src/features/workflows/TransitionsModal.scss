@@ -1,0 +1,91 @@
+@use '../../styles/tokens' as *;
+
+.transitions-modal {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+
+  &__error {
+    margin: 0;
+    padding: $space-2 $space-3;
+    border-radius: $radius-md;
+    background: $color-error-tint;
+    color: $color-error;
+    font-size: 0.8125rem;
+  }
+
+  &__rule {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  &__hint {
+    margin: 0;
+    color: $color-text-muted;
+    font-size: 0.8125rem;
+  }
+
+  &__buttons {
+    display: flex;
+    gap: $space-2;
+  }
+
+  // The matrix scrolls sideways inside the dialog, and the first column stays in view.
+  &__scroll {
+    overflow-x: auto;
+    border: 1px solid $color-border;
+    border-radius: $radius-md;
+  }
+}
+
+.transitions-matrix {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.8125rem;
+
+  th,
+  td {
+    padding: $space-2 $space-3;
+    border-bottom: 1px solid $color-border;
+    text-align: center;
+    vertical-align: middle;
+  }
+
+  thead th {
+    min-width: 7rem;
+    max-width: 10rem;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  tbody th {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 8rem;
+    max-width: 12rem;
+    background: $color-bg;
+    border-right: 1px solid $color-border;
+    font-weight: 500;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  tbody tr:last-child th,
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  // Long status names wrap instead of stretching the table.
+  .status-badge__name {
+    overflow-wrap: anywhere;
+  }
+
+  input[type='checkbox'] {
+    width: 1rem;
+    height: 1rem;
+  }
+}

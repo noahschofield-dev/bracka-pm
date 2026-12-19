@@ -29,11 +29,20 @@ export async function addStatus(
   return (await body<{ workflow: Workflow }>(res)).workflow
 }
 
+/** PUT /api/workflows/:id/transitions. Returns the raw response so tests can check refusals. */
+export async function setTransitions(
+  cookie: string,
+  workflowId: string,
+  payload: { enforce: boolean; transitions: { fromId: string; toId: string }[] } | Record<string, unknown>,
+): Promise<Response> {
+  return api(`/api/workflows/${workflowId}/transitions`, { ...send('PUT', payload), cookie })
+}
+
 /**
- * Checks I20 to I22 over the whole database: every issue's status belongs to its home project's
+ * Checks I20 to I23 over the whole database: every issue's status belongs to its home project's
  * workflow, exactly one workflow is the default, every workflow has a To do and a Done status,
- * names are unique (case-insensitive), positions run 0 to n-1, and completed_at is set exactly
- * when the status's category is done.
+ * names are unique (case-insensitive), positions run 0 to n-1, completed_at is set exactly
+ * when the status's category is done, and every transition joins two different statuses of one workflow.
  */
 export async function expectWorkflowsConsistent(): Promise<void> {
   const wrongWorkflow = await db.execute<{ id: string }>(sql`
@@ -75,6 +84,14 @@ export async function expectWorkflowsConsistent(): Promise<void> {
     where (s.category = 'done') <> (i.completed_at is not null)
   `)
   expect(completed.rows, 'I22: completed_at does not match the category').toEqual([])
+
+  const badTransitions = await db.execute<{ from_status_id: string; to_status_id: string }>(sql`
+    select t.from_status_id, t.to_status_id from workflow_transition t
+    join workflow_status f on f.id = t.from_status_id
+    join workflow_status s on s.id = t.to_status_id
+    where f.workflow_id <> s.workflow_id or t.from_status_id = t.to_status_id
+  `)
+  expect(badTransitions.rows, 'I23: transitions across workflows or to the same status').toEqual([])
 }
 
 /** The status ids of one workflow by name. */

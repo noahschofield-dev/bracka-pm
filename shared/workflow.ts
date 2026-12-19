@@ -33,6 +33,16 @@ export interface Workflow {
   projectCount: number
   /** In position order. */
   statuses: WorkflowStatus[]
+  /** When true, an item may only change status along `transitions`. Off by default. */
+  enforceTransitions: boolean
+  /** The saved moves, ordered by the from status's position, then the to status's. Also filled while the rule is off. */
+  transitions: StatusTransition[]
+}
+
+/** One allowed move: items may change from `fromId` to `toId`. Both belong to the same workflow and differ. */
+export interface StatusTransition {
+  fromId: string
+  toId: string
 }
 
 /** One status a project's own items use, and how many items use it. */
@@ -78,4 +88,25 @@ export function suggestStatusMap(used: { statusId: string; name: string; categor
     if (match) map[status.statusId] = match.id
   }
   return map
+}
+
+/** True when the rule is off, when the status doesn't change, or when the move is listed. */
+export function canTransition(workflow: Workflow, fromId: string, toId: string): boolean {
+  if (!workflow.enforceTransitions || fromId === toId) return true
+  return workflow.transitions.some((transition) => transition.fromId === fromId && transition.toId === toId)
+}
+
+/**
+ * The statuses every one of `fromIds` can move to, in position order. With one id that includes the
+ * status itself (staying is always allowed).
+ */
+export function allowedStatuses(workflow: Workflow, fromIds: string[]): WorkflowStatus[] {
+  return [...workflow.statuses]
+    .sort((a, b) => a.position - b.position)
+    .filter((status) => fromIds.every((fromId) => canTransition(workflow, fromId, status.id)))
+}
+
+/** The message for a refused move. `items` is the ready-made list, such as `BRK-4 (To do)`. */
+export function transitionRefusal(workflowName: string, items: string, toName: string): string {
+  return `The workflow "${workflowName}" doesn't allow moving ${items} to "${toName}".`
 }

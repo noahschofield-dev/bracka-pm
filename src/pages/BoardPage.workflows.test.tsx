@@ -11,7 +11,8 @@ import * as api from '../features/issues/api'
 import { SidePanelSlotContext } from '../components/Layout/SidePanelSlot'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
 import * as usersApi from '../features/users/api'
-import { makeIssue, otherProject, otherWorkflow, project, scheme, users, workflow } from '../test/fixtures'
+import { ApiError } from '../lib/api'
+import { makeIssue, otherProject, otherWorkflow, project, scheme, strictWorkflow, users, workflow } from '../test/fixtures'
 import BoardPage from './BoardPage'
 
 // The real board is a Syncfusion Kanban, which doesn't run in jsdom. This stand-in shows the columns it was given
@@ -28,6 +29,9 @@ vi.mock('../components/KanbanBoard/KanbanBoard', () => ({
         <span key={issue.id}>
           <button type="button" onClick={() => props.onMoveIssue(issue.id, 'st-done')}>
             drop {issue.key}
+          </button>
+          <button type="button" onClick={() => props.onMoveRefused(issue.id, 'st-done')}>
+            refuse done {issue.key}
           </button>
           <button type="button" onClick={() => props.onMoveRefused(issue.id, 'st-progress')}>
             refuse {issue.key}
@@ -140,5 +144,47 @@ describe('BoardPage and workflows', () => {
     await user.click(await screen.findByRole('button', { name: 'refuse HR-7' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('HR-7 uses the workflow "Publishing", which has no status that matches "In progress".')
     expect(api.updateIssue).not.toHaveBeenCalled()
+  })
+})
+
+describe('BoardPage and transitions', () => {
+  const strictOther: Workflow = {
+    ...otherWorkflow,
+    enforceTransitions: true,
+    transitions: [{ fromId: 'st2-draft', toId: 'st2-review' }],
+  }
+
+  it('E21: a refused drop shows the transition message in the alert, sends no request and reloads the workflows', async () => {
+    const user = userEvent.setup()
+    vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([strictWorkflow, otherWorkflow])
+    renderBoard()
+    await screen.findByTestId('kanban')
+    const before = vi.mocked(workflowsApi.listWorkflows).mock.calls.length
+    await user.click(screen.getByRole('button', { name: 'refuse done BRK-1' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The workflow "Default" doesn\'t allow moving BRK-1 (To do) to "Done".')
+    expect(api.updateIssue).not.toHaveBeenCalled()
+    await waitFor(() => expect(vi.mocked(workflowsApi.listWorkflows).mock.calls.length).toBe(before + 1))
+  })
+
+  it('E23: a card of another workflow is refused by its own workflow, with that workflow\'s status names', async () => {
+    const user = userEvent.setup()
+    vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow, strictOther])
+    renderBoard()
+    await screen.findByTestId('kanban')
+    // HR-7 sits in "In review", which has no way out in the strict list.
+    await user.click(screen.getByRole('button', { name: 'refuse done HR-7' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The workflow "Publishing" doesn\'t allow moving HR-7 (In review) to "Published".')
+  })
+
+  it('E24: the server refuses a drop the page thought was allowed -> the server\'s message shows, the card goes back, the workflows are reloaded', async () => {
+    const user = userEvent.setup()
+    renderBoard()
+    const message = 'The workflow "Default" doesn\'t allow moving BRK-1 (To do) to "Done".'
+    vi.mocked(api.updateIssue).mockRejectedValue(new ApiError(message, 400, { field: 'statusId' }))
+    await screen.findByTestId('kanban')
+    const before = vi.mocked(workflowsApi.listWorkflows).mock.calls.length
+    await user.click(screen.getByRole('button', { name: 'drop BRK-1' }))
+    await waitFor(() => expect(vi.mocked(workflowsApi.listWorkflows).mock.calls.length).toBe(before + 1))
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
   })
 })

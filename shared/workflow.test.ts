@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  allowedStatuses,
+  canTransition,
   defaultStatus,
   findStatus,
   matchStatus,
   suggestStatusMap,
   STATUS_CATEGORY_LABELS,
+  transitionRefusal,
   type Workflow,
   type WorkflowStatus,
 } from './workflow.ts'
@@ -17,7 +20,7 @@ const status = (id: string, name: string, category: WorkflowStatus['category'], 
   position,
   issueCount: 0,
 })
-const wf = (statuses: WorkflowStatus[]): Workflow => ({ id: 'w', name: 'W', isDefault: false, projectCount: 0, statuses })
+const wf = (statuses: WorkflowStatus[]): Workflow => ({ id: 'w', name: 'W', isDefault: false, projectCount: 0, statuses, enforceTransitions: false, transitions: [] })
 
 const target = wf([
   status('a', 'Draft', 'todo', 0),
@@ -93,5 +96,81 @@ describe('suggestStatusMap', () => {
 
   it('is empty for nothing in use', () => {
     expect(suggestStatusMap([], target)).toEqual({})
+  })
+})
+
+describe('transitions (phase 2)', () => {
+  const statuses = [status('a', 'Draft', 'todo', 0), status('b', 'Review', 'in_progress', 1), status('c', 'Live', 'done', 2)]
+  const strict = (transitions: Workflow['transitions'], enforce = true): Workflow => ({
+    ...wf(statuses),
+    name: 'Flow',
+    enforceTransitions: enforce,
+    transitions,
+  })
+  const pair = (fromId: string, toId: string) => ({ fromId, toId })
+
+  describe('canTransition', () => {
+    it('true for every move when the rule is off, even with a saved list', () => {
+      const w = strict([pair('a', 'b')], false)
+      expect(canTransition(w, 'a', 'c')).toBe(true)
+      expect(canTransition(w, 'c', 'a')).toBe(true)
+    })
+
+    it('true for the same status, even with an empty list', () => {
+      expect(canTransition(strict([]), 'a', 'a')).toBe(true)
+    })
+
+    it('true only for a listed pair, and it has a direction', () => {
+      const w = strict([pair('a', 'b')])
+      expect(canTransition(w, 'a', 'b')).toBe(true)
+      expect(canTransition(w, 'b', 'a')).toBe(false)
+      expect(canTransition(w, 'a', 'c')).toBe(false)
+    })
+
+    it('false for everything else when the list is empty', () => {
+      expect(canTransition(strict([]), 'a', 'b')).toBe(false)
+    })
+  })
+
+  describe('allowedStatuses', () => {
+    it('with one id: the status itself and its targets, in position order', () => {
+      const w = strict([pair('b', 'c'), pair('b', 'a')])
+      expect(allowedStatuses(w, ['b']).map((s) => s.id)).toEqual(['a', 'b', 'c'])
+      expect(allowedStatuses(strict([pair('a', 'c')]), ['a']).map((s) => s.id)).toEqual(['a', 'c'])
+    })
+
+    it('with an empty list and one id: only the status itself', () => {
+      expect(allowedStatuses(strict([]), ['b']).map((s) => s.id)).toEqual(['b'])
+    })
+
+    it('with several ids: only the statuses every one can move to', () => {
+      const w = strict([pair('a', 'c'), pair('b', 'c'), pair('a', 'b')])
+      expect(allowedStatuses(w, ['a', 'b']).map((s) => s.id)).toEqual(['b', 'c'])
+      expect(allowedStatuses(strict([pair('a', 'b')]), ['a', 'c']).map((s) => s.id)).toEqual([])
+    })
+
+    it('the rule off lists every status, and the list is sorted even when statuses are not', () => {
+      const w = { ...strict([], false), statuses: [...statuses].reverse() }
+      expect(allowedStatuses(w, ['a']).map((s) => s.id)).toEqual(['a', 'b', 'c'])
+    })
+
+    it('does not change the workflow', () => {
+      const w = { ...strict([pair('a', 'b')]), statuses: [...statuses].reverse() }
+      const copy = JSON.stringify(w)
+      allowedStatuses(w, ['a'])
+      expect(JSON.stringify(w)).toBe(copy)
+    })
+  })
+
+  describe('transitionRefusal', () => {
+    it('builds the one message used everywhere', () => {
+      expect(transitionRefusal('Default', 'BRK-4 (To do)', 'Done')).toBe('The workflow "Default" doesn\'t allow moving BRK-4 (To do) to "Done".')
+    })
+
+    it('keeps the ready-made list as it is', () => {
+      expect(transitionRefusal('Flow', 'BRK-1 (A), BRK-2 (B), and 3 more', 'C')).toBe(
+        'The workflow "Flow" doesn\'t allow moving BRK-1 (A), BRK-2 (B), and 3 more to "C".',
+      )
+    })
   })
 })

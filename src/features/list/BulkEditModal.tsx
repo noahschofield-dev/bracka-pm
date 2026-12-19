@@ -10,7 +10,7 @@ import {
   type IssuePriority,
 } from '../../../shared/issue.ts'
 import type { UserSummary } from '../../../shared/user.ts'
-import { defaultStatus, type Workflow } from '../../../shared/workflow.ts'
+import { allowedStatuses, type Workflow } from '../../../shared/workflow.ts'
 import { ApiError } from '../../lib/api'
 import { LabelsInput, OptionSelect, UserPicker } from '../issues/fields'
 import PriorityIcon from '../issues/PriorityIcon'
@@ -104,23 +104,38 @@ export default function BulkEditModal({ open, ids, issues, workflows, workflowsL
     const [only] = [...found]
     return workflows?.find((workflow) => workflow.id === only) ?? null
   }, [ids, issues, workflows])
+  // Only the statuses that every selected issue can move to (the workflow's transitions).
+  const allowed = useMemo(() => {
+    if (!statusWorkflow) return []
+    const wanted = new Set(ids)
+    return allowedStatuses(
+      statusWorkflow,
+      issues.filter((i) => wanted.has(i.id)).map((i) => i.statusId),
+    )
+  }, [ids, issues, statusWorkflow])
   const statusOptions = useMemo(
-    () => statusWorkflow?.statuses.map((status) => ({ value: status.id, label: status.name, icon: <StatusDot color={status.color} /> })) ?? [],
-    [statusWorkflow],
+    () => allowed.map((status) => ({ value: status.id, label: status.name, icon: <StatusDot color={status.color} /> })),
+    [allowed],
   )
-  const statusValue = statusWorkflow?.statuses.some((status) => status.id === form.statusId)
+  // The first To do status among the options, else the first option.
+  const statusValue = allowed.some((status) => status.id === form.statusId)
     ? form.statusId
-    : (statusWorkflow ? defaultStatus(statusWorkflow)?.id ?? '' : '')
+    : (allowed.find((status) => status.category === 'todo') ?? allowed[0])?.id ?? ''
+  const canChangeStatus = statusWorkflow !== null && allowed.length > 0
   const statusHint = !workflows
     ? workflowsLoading
       ? 'Loading statuses…'
       : "Statuses couldn't be loaded."
-    : statusWorkflow
-      ? null
-      : "The selected items use different workflows, so their status can't be changed together."
+    : !statusWorkflow
+      ? "The selected items use different workflows, so their status can't be changed together."
+      : allowed.length === 0
+        ? 'The workflow has no status that every selected item can move to.'
+        : allowed.length < statusWorkflow.statuses.length
+          ? 'Only statuses that every selected item can move to are listed.'
+          : null
 
   const hasChange =
-    (form.changeStatus && statusWorkflow !== null) || form.changeAssignee || form.changePriority || form.addLabels.length > 0 || form.removeLabels.length > 0
+    (form.changeStatus && canChangeStatus) || form.changeAssignee || form.changePriority || form.addLabels.length > 0 || form.removeLabels.length > 0
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -131,7 +146,7 @@ export default function BulkEditModal({ open, ids, issues, workflows, workflowsL
       return
     }
     const input: BulkIssueUpdate = { ids }
-    if (form.changeStatus && statusWorkflow) input.statusId = statusValue
+    if (form.changeStatus && canChangeStatus) input.statusId = statusValue
     if (form.changeAssignee) input.assigneeId = form.assigneeId
     if (form.changePriority) input.priority = form.priority
     if (form.addLabels.length > 0) input.addLabels = form.addLabels
@@ -178,7 +193,7 @@ export default function BulkEditModal({ open, ids, issues, workflows, workflowsL
               type="checkbox"
               checked={form.changeStatus}
               onChange={(e) => set('changeStatus', e.target.checked)}
-              disabled={statusWorkflow === null}
+              disabled={!canChangeStatus}
             />
             Change status
           </label>
@@ -188,7 +203,7 @@ export default function BulkEditModal({ open, ids, issues, workflows, workflowsL
             options={statusOptions}
             value={statusValue}
             onChange={(v) => set('statusId', v)}
-            disabled={!form.changeStatus || statusWorkflow === null}
+            disabled={!form.changeStatus || !canChangeStatus}
           />
           {statusHint && <p className="list-dialog__hint">{statusHint}</p>}
           {errors.statusId && <p className="form-field__error" role="alert">{errors.statusId}</p>}

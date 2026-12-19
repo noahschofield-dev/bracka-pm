@@ -18,12 +18,14 @@ export const DEFAULT_STATUSES: readonly StatusSeed[] = [
   { name: 'Done', category: 'done', color: '#16a34a' },
 ]
 
-/** Inserts statuses into a workflow, in order. */
-export async function insertStatuses(executor: Executor, workflowId: string, statuses: readonly StatusSeed[]): Promise<void> {
-  if (statuses.length === 0) return
-  await executor
+/** Inserts statuses into a workflow, in order. Returns the new ids in position order. */
+export async function insertStatuses(executor: Executor, workflowId: string, statuses: readonly StatusSeed[]): Promise<string[]> {
+  if (statuses.length === 0) return []
+  const rows = await executor
     .insert(workflowStatus)
     .values(statuses.map((status, position) => ({ workflowId, name: status.name, category: status.category, color: status.color, position })))
+    .returning({ id: workflowStatus.id, position: workflowStatus.position })
+  return rows.sort((a, b) => a.position - b.position).map((row) => row.id)
 }
 
 /** Inserts the default workflow with DEFAULT_STATUSES and returns its id. Used by test helpers; production data comes from the migrations. */

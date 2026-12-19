@@ -2,10 +2,12 @@
 // `null` (not loaded yet, or failed to load) and then fall back on the issue's own category.
 import type { Issue } from '../../../shared/issue.ts'
 import {
+  canTransition,
   defaultStatus,
   findStatus,
   matchStatus,
   STATUS_CATEGORY_LABELS,
+  transitionRefusal,
   type StatusCategory,
   type Workflow,
   type WorkflowStatus,
@@ -91,4 +93,32 @@ export function dropStatus(issue: StatusFields, columnId: string, workflows: Wor
   const match: WorkflowStatus | null = matchStatus(column, home)
   if (!match) return null
   return columnFor({ statusId: match.id, statusCategory: match.category }, workflows, board) === columnId ? match.id : null
+}
+
+/** The message for a card whose own workflow has no status that fits the column. */
+export function noMatchingStatusMessage(issue: { key: string; statusId: string }, columnId: string, workflows: Workflow[] | null, board: Workflow): string {
+  const home = workflowOfStatus(workflows, issue.statusId)
+  const column = findStatus(board, columnId)
+  return `${issue.key} uses the workflow "${home?.name ?? 'of its project'}", which has no status that matches "${column?.name ?? 'that column'}".`
+}
+
+/**
+ * Why a card can't be dropped in column `columnId` of `board`, or null when it can: its own workflow has
+ * no status that fits the column, or its own workflow doesn't allow that move. The message is the one the
+ * board shows, with the status names of the card's own workflow.
+ */
+export function dropRefusal(
+  issue: StatusFields & { key: string },
+  columnId: string,
+  workflows: Workflow[] | null,
+  board: Workflow,
+): string | null {
+  const home = workflowOfStatus(workflows, issue.statusId)
+  const target = dropStatus(issue, columnId, workflows, board)
+  if (target === null) return noMatchingStatusMessage(issue, columnId, workflows, board)
+  const own = home ?? board
+  if (canTransition(own, issue.statusId, target)) return null
+  const from = findStatus(own, issue.statusId)
+  const to = findStatus(own, target)
+  return transitionRefusal(own.name, `${issue.key} (${from?.name ?? STATUS_CATEGORY_LABELS[issue.statusCategory]})`, to?.name ?? 'that status')
 }
