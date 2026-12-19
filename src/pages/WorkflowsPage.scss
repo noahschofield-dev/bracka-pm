@@ -1,0 +1,100 @@
+@use '../styles/tokens' as *;
+
+.workflows-page {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+  min-height: 0;
+
+  &__intro {
+    margin: 0;
+    color: $color-text-muted;
+    font-size: 0.8125rem;
+  }
+
+  &__status {
+    margin: 0;
+    color: $color-text-muted;
+  }
+
+  &__error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $space-3;
+    margin: 0;
+    padding: $space-2 $space-3;
+    border-radius: $radius-md;
+    background: $color-error-tint;
+    color: $color-error;
+    font-size: 0.8125rem;
+  }
+
+  &__table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 0.8125rem;
+
+    th,
+    td {
+      padding: $space-2 $space-3;
+      border-bottom: 1px solid $color-border;
+      text-align: left;
+      vertical-align: middle;
+      // Long names and many statuses wrap instead of pushing the actions out of view.
+      overflow-wrap: anywhere;
+    }
+
+    th {
+      color: $color-text-muted;
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+
+    th:nth-child(1) {
+      width: 30%;
+    }
+
+    th:nth-child(3) {
+      width: 6.5rem;
+    }
+
+    th:nth-child(4) {
+      width: 13rem;
+    }
+  }
+
+  &__name {
+    a {
+      color: $color-primary;
+    }
+  }
+
+  &__badge {
+    display: inline-block;
+    margin-left: $space-2;
+    padding: 0 $space-2;
+    border-radius: $radius-sm;
+    background: $color-warning-tint;
+    color: $color-warning;
+    font-size: 0.6875rem;
+  }
+
+  &__statuses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $space-1 $space-3;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: $color-text-muted;
+  }
+
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $space-2;
+  }
+}

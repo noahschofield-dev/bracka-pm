@@ -6,16 +6,16 @@ import type { Issue, IssueUpdate } from '../../../shared/issue.ts'
 import { computeRollups } from '../../../shared/rollup.ts'
 import { SidePanelSlotContext } from '../../components/Layout/SidePanelSlot'
 import { ApiError } from '../../lib/api'
-import { ada, bob, hierarchy, makeIssue, users } from '../../test/fixtures'
+import { ada, bob, hierarchy, makeIssue, users, workflow } from '../../test/fixtures'
 import IssueDetailsPanel from './IssueDetailsPanel'
 
 vi.mock('./fields', async () => await import('../../test/fakeFields'))
 
 const epic = makeIssue({ id: 'epic', number: 1, title: 'The epic', typeId: 't-epic' })
 const story = makeIssue({ id: 'story', number: 2, title: 'The story', typeId: 't-story', parentId: 'epic', rank: 'a1' })
-const sub1 = makeIssue({ id: 'sub1', number: 3, title: 'Sub one', typeId: 't-sub', parentId: 'story', rank: 'a2', status: 'done', estimate: 2 })
+const sub1 = makeIssue({ id: 'sub1', number: 3, title: 'Sub one', typeId: 't-sub', parentId: 'story', rank: 'a2', statusId: 'st-done', statusCategory: 'done', estimate: 2 })
 const sub2 = makeIssue({ id: 'sub2', number: 4, title: 'Sub two', typeId: 't-sub', parentId: 'story', rank: 'a1', estimate: 3 })
-const storyB = makeIssue({ id: 'storyB', number: 5, title: 'Story B', typeId: 't-story', parentId: 'epic', rank: 'a3', status: 'done' })
+const storyB = makeIssue({ id: 'storyB', number: 5, title: 'Story B', typeId: 't-story', parentId: 'epic', rank: 'a3', statusId: 'st-done', statusCategory: 'done' })
 const all = [epic, story, sub1, sub2, storyB]
 
 let onUpdate: Mock<(id: string, c: IssueUpdate) => Promise<Issue>>
@@ -39,6 +39,7 @@ function Harness({ issue, issues = all, hier = hierarchy, userList = users }: Ha
         open
         issue={issue}
         issues={issues}
+        workflows={[workflow]}
         hierarchy={hier}
         users={userList}
         labels={['Existing']}

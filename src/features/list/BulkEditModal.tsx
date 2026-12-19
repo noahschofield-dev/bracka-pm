@@ -5,23 +5,27 @@ import Modal from '../../components/Modal/Modal'
 import {
   ISSUE_PRIORITIES,
   ISSUE_PRIORITY_LABELS,
-  ISSUE_STATUSES,
-  ISSUE_STATUS_LABELS,
   type BulkIssueUpdate,
   type Issue,
   type IssuePriority,
-  type IssueStatus,
 } from '../../../shared/issue.ts'
 import type { UserSummary } from '../../../shared/user.ts'
+import { defaultStatus, type Workflow } from '../../../shared/workflow.ts'
 import { ApiError } from '../../lib/api'
 import { LabelsInput, OptionSelect, UserPicker } from '../issues/fields'
 import PriorityIcon from '../issues/PriorityIcon'
 import { mergeLabels } from '../issues/useIssueLookups'
+import { StatusDot } from '../workflows/StatusBadge'
+import { workflowOfStatus } from '../workflows/workflows'
 
 interface BulkEditModalProps {
   open: boolean
   ids: string[]
   issues: Issue[]
+  /** Every workflow, or null while loading or when they couldn't be loaded. */
+  workflows: Workflow[] | null
+  /** The workflows are still loading (null with no error). */
+  workflowsLoading?: boolean
   /** Null when the people couldn't be loaded. */
   users: UserSummary[] | null
   labels: string[]
@@ -31,7 +35,6 @@ interface BulkEditModalProps {
 }
 
 const FORM_ID = 'bulk-edit-form'
-const STATUS_OPTIONS = ISSUE_STATUSES.map((value) => ({ value, label: ISSUE_STATUS_LABELS[value] }))
 const PRIORITY_OPTIONS = ISSUE_PRIORITIES.map((value) => ({
   value,
   label: ISSUE_PRIORITY_LABELS[value],
@@ -39,11 +42,12 @@ const PRIORITY_OPTIONS = ISSUE_PRIORITIES.map((value) => ({
 }))
 const CONFLICT_ERROR = "A label can't be added and removed at once"
 /** The fields the dialog can show an error under. */
-const FIELD_ERRORS = ['assigneeId', 'status', 'priority', 'addLabels', 'removeLabels']
+const FIELD_ERRORS = ['assigneeId', 'statusId', 'priority', 'addLabels', 'removeLabels']
 
 interface Form {
   changeStatus: boolean
-  status: IssueStatus
+  /** '' until one is chosen: then the first To do status of the workflow is shown. */
+  statusId: string
   changeAssignee: boolean
   assigneeId: string | null
   changePriority: boolean
@@ -54,7 +58,7 @@ interface Form {
 
 const INITIAL: Form = {
   changeStatus: false,
-  status: 'todo',
+  statusId: '',
   changeAssignee: false,
   assigneeId: null,
   changePriority: false,
@@ -64,7 +68,7 @@ const INITIAL: Form = {
 }
 
 /** Change status, assignee, priority and labels on every selected issue in one request. */
-export default function BulkEditModal({ open, ids, issues, users, labels, onClose, onApply }: BulkEditModalProps) {
+export default function BulkEditModal({ open, ids, issues, workflows, workflowsLoading = false, users, labels, onClose, onApply }: BulkEditModalProps) {
   const [form, setForm] = useState<Form>(INITIAL)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -90,8 +94,33 @@ export default function BulkEditModal({ open, ids, issues, users, labels, onClos
     return mergeLabels([], issues.filter((i) => wanted.has(i.id)).flatMap((i) => i.labels))
   }, [ids, issues])
 
+  // A status can be set on all selected issues only when they share one workflow.
+  const statusWorkflow = useMemo(() => {
+    const wanted = new Set(ids)
+    const found = new Set<string | undefined>(
+      issues.filter((i) => wanted.has(i.id)).map((i) => workflowOfStatus(workflows, i.statusId)?.id),
+    )
+    if (found.size !== 1) return null
+    const [only] = [...found]
+    return workflows?.find((workflow) => workflow.id === only) ?? null
+  }, [ids, issues, workflows])
+  const statusOptions = useMemo(
+    () => statusWorkflow?.statuses.map((status) => ({ value: status.id, label: status.name, icon: <StatusDot color={status.color} /> })) ?? [],
+    [statusWorkflow],
+  )
+  const statusValue = statusWorkflow?.statuses.some((status) => status.id === form.statusId)
+    ? form.statusId
+    : (statusWorkflow ? defaultStatus(statusWorkflow)?.id ?? '' : '')
+  const statusHint = !workflows
+    ? workflowsLoading
+      ? 'Loading statuses…'
+      : "Statuses couldn't be loaded."
+    : statusWorkflow
+      ? null
+      : "The selected items use different workflows, so their status can't be changed together."
+
   const hasChange =
-    form.changeStatus || form.changeAssignee || form.changePriority || form.addLabels.length > 0 || form.removeLabels.length > 0
+    (form.changeStatus && statusWorkflow !== null) || form.changeAssignee || form.changePriority || form.addLabels.length > 0 || form.removeLabels.length > 0
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -102,7 +131,7 @@ export default function BulkEditModal({ open, ids, issues, users, labels, onClos
       return
     }
     const input: BulkIssueUpdate = { ids }
-    if (form.changeStatus) input.status = form.status
+    if (form.changeStatus && statusWorkflow) input.statusId = statusValue
     if (form.changeAssignee) input.assigneeId = form.assigneeId
     if (form.changePriority) input.priority = form.priority
     if (form.addLabels.length > 0) input.addLabels = form.addLabels
@@ -145,12 +174,24 @@ export default function BulkEditModal({ open, ids, issues, users, labels, onClos
 
         <div className="list-dialog__change">
           <label className="list-dialog__toggle">
-            <input type="checkbox" checked={form.changeStatus} onChange={(e) => set('changeStatus', e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={form.changeStatus}
+              onChange={(e) => set('changeStatus', e.target.checked)}
+              disabled={statusWorkflow === null}
+            />
             Change status
           </label>
           <label htmlFor="bulk-status" className="visually-hidden">Status</label>
-          <OptionSelect id="bulk-status" options={STATUS_OPTIONS} value={form.status} onChange={(v) => set('status', v)} disabled={!form.changeStatus} />
-          {errors.status && <p className="form-field__error" role="alert">{errors.status}</p>}
+          <OptionSelect
+            id="bulk-status"
+            options={statusOptions}
+            value={statusValue}
+            onChange={(v) => set('statusId', v)}
+            disabled={!form.changeStatus || statusWorkflow === null}
+          />
+          {statusHint && <p className="list-dialog__hint">{statusHint}</p>}
+          {errors.statusId && <p className="form-field__error" role="alert">{errors.statusId}</p>}
         </div>
 
         <div className="list-dialog__change">

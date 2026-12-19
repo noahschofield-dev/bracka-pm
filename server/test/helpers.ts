@@ -9,11 +9,13 @@ import { app } from '../app.ts'
 import { auth } from '../auth.ts'
 import { db, pool } from '../db/index.ts'
 import { seedDefaultHierarchy } from '../hierarchy/defaults.ts'
-import { hierarchyScheme, issueType, project, projectSection } from '../db/schema.ts'
+import { hierarchyScheme, issueType, project, projectSection, workflow, workflowStatus } from '../db/schema.ts'
+import type { StatusCategory } from '../../shared/workflow.ts'
 import { seedDefaultProject } from '../projects/defaults.ts'
+import { seedDefaultWorkflow } from '../workflows/defaults.ts'
 import { assertTestDatabaseName } from './test-database.ts'
 
-/** Empties every table in the public schema, then re-seeds the default hierarchy and the default project (BRK). Refuses to run on any database not named *_test. */
+/** Empties every table in the public schema, then re-seeds the default hierarchy, the default workflow and the default project (BRK). Refuses to run on any database not named *_test. */
 export async function resetDatabase(): Promise<void> {
   const current = await db.execute<{ name: string }>(sql`select current_database() as name`)
   assertTestDatabaseName(current.rows[0].name)
@@ -24,7 +26,8 @@ export async function resetDatabase(): Promise<void> {
   const list = tables.rows.map((t) => `"public"."${t.tablename.replace(/"/g, '""')}"`).join(', ')
   await db.execute(sql.raw(`TRUNCATE ${list} RESTART IDENTITY CASCADE`))
   const schemeId = await seedDefaultHierarchy()
-  await seedDefaultProject(schemeId)
+  const workflowId = await seedDefaultWorkflow()
+  await seedDefaultProject(schemeId, workflowId)
 }
 
 /** The id of the seeded default project (key BRK). Call it after resetDatabase(). */
@@ -37,6 +40,22 @@ export async function defaultProjectId(): Promise<string> {
 export async function defaultSchemeId(): Promise<string> {
   const [row] = await db.select({ id: hierarchyScheme.id }).from(hierarchyScheme).where(eq(hierarchyScheme.isDefault, true))
   return row.id
+}
+
+/** The id of the default workflow. Call it after resetDatabase(). */
+export async function defaultWorkflowId(): Promise<string> {
+  const [row] = await db.select({ id: workflow.id }).from(workflow).where(eq(workflow.isDefault, true))
+  return row.id
+}
+
+/** The ids of the default workflow's statuses, by category (To do, In progress, Done). Call it after resetDatabase(). */
+export async function defaultStatusIds(): Promise<Record<StatusCategory, string>> {
+  const rows = await db
+    .select({ id: workflowStatus.id, category: workflowStatus.category })
+    .from(workflowStatus)
+    .innerJoin(workflow, eq(workflow.id, workflowStatus.workflowId))
+    .where(eq(workflow.isDefault, true))
+  return Object.fromEntries(rows.map((row) => [row.category, row.id])) as Record<StatusCategory, string>
 }
 
 /** The id of the first section of the default project (key BRK). Call it after resetDatabase(). */

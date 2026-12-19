@@ -15,8 +15,8 @@ export const DEFAULT_PROJECT = {
 } as const
 
 /** Inserts DEFAULT_PROJECT with its first section and returns the project id. Used by test helpers; production data comes from the migrations. */
-export async function seedDefaultProject(schemeId: string, executor: Executor = db): Promise<string> {
-  const [row] = await executor.insert(project).values({ ...DEFAULT_PROJECT, schemeId }).returning({ id: project.id })
+export async function seedDefaultProject(schemeId: string, workflowId: string, executor: Executor = db): Promise<string> {
+  const [row] = await executor.insert(project).values({ ...DEFAULT_PROJECT, schemeId, workflowId }).returning({ id: project.id })
   await executor.insert(projectSection).values({ projectId: row.id, name: DEFAULT_SECTION_NAME, position: 0 })
   return row.id
 }

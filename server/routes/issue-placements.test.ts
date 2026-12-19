@@ -10,6 +10,7 @@ import {
   defaultProjectId,
   defaultSectionId,
   defaultTypeIds,
+  defaultStatusIds,
   resetDatabase,
   signUp,
 } from '../test/helpers.ts'
@@ -26,7 +27,11 @@ import {
 } from '../test/project-helpers.ts'
 import { createIssue, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
@@ -237,10 +242,10 @@ describe('E19 and E20: an item in several projects', () => {
     const a = await createIssue(cookie, { title: 'A' })
     await createIssue(cookie, { title: 'B' })
     await ok(await addToProject(cookie, a.id, o.id))
-    const edited = await ok(await patch(cookie, a.id, { title: 'A renamed', status: 'done' }))
+    const edited = await ok(await patch(cookie, a.id, { title: 'A renamed', statusId: statusIds.done }))
     expect(edited.extraProjects[0].rank).toBe((await getIssue(cookie, a.id)).extraProjects[0].rank)
     const [inOps] = await listIssues(cookie, o.id)
-    expect(inOps).toMatchObject({ title: 'A renamed', status: 'done' })
+    expect(inOps).toMatchObject({ title: 'A renamed', statusId: statusIds.done })
     expect(inOps.extraProjects[0].rank).toBe(edited.extraProjects[0].rank)
   })
 
@@ -250,7 +255,7 @@ describe('E19 and E20: an item in several projects', () => {
     const ids = await defaultTypeIds()
     const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic, labels: ['Alpha'] })
     const story = await createIssue(cookie, { title: 'Story', parentId: epic.id, typeId: ids.Story, labels: ['Beta'] })
-    const sub = await createIssue(cookie, { title: 'Sub', parentId: story.id, status: 'done', labels: ['Gamma'] })
+    const sub = await createIssue(cookie, { title: 'Sub', parentId: story.id, statusId: statusIds.done, labels: ['Gamma'] })
     await createIssue(cookie, { title: 'Unrelated' })
     await ok(await addToProject(cookie, epic.id, o.id))
 

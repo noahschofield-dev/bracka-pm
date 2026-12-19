@@ -4,10 +4,12 @@
 import { and, asc, eq, inArray, isNotNull, ne, sql, type SQL } from 'drizzle-orm'
 import type { MoveToProjectBody } from '../../shared/issue.ts'
 import { issueKey } from '../../shared/issue.ts'
-import { hierarchyLevel, issue, issueKeyAlias, issueProject, issueType, project, projectKeyAlias } from '../db/schema.ts'
+import { hierarchyLevel, issue, issueKeyAlias, issueProject, issueType, project, projectKeyAlias, workflowStatus } from '../db/schema.ts'
 import type { Executor } from '../hierarchy/queries.ts'
 import { HierarchyRuleError, type Tx } from '../hierarchy/rules.ts'
 import { checkTypeMapping, loadScheme } from '../hierarchy/schemes.ts'
+import type { WorkflowStatus } from '../../shared/workflow.ts'
+import { checkStatusMapping, loadWorkflow, replaceStatuses } from '../workflows/workflows.ts'
 import { firstSectionId } from './sections.ts'
 
 export const archivedMessage = (name: string) => `${name} is archived, so it can't be changed. Restore it first.`
@@ -92,6 +94,7 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
       projectKey: project.key,
       projectName: project.name,
       schemeId: project.schemeId,
+      workflowId: project.workflowId,
       archivedAt: project.archivedAt,
     })
     .from(issue)
@@ -160,6 +163,22 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     )
   }
 
+  // Another workflow: every status in the subtree must be mapped. With the same workflow the
+  // statuses and completed dates stay as they are.
+  let statusMapping: Map<string, WorkflowStatus> | null = null
+  if (target.workflowId !== current.workflowId) {
+    const targetWorkflow = await loadWorkflow(tx, target.workflowId)
+    if (!targetWorkflow) throw new Error('A project has no workflow')
+    const used = await tx
+      .select({ statusId: workflowStatus.id, name: workflowStatus.name, category: workflowStatus.category, count: sql<number>`count(*)::int` })
+      .from(issue)
+      .innerJoin(workflowStatus, eq(workflowStatus.id, issue.statusId))
+      .where(inArray(issue.id, ids))
+      .groupBy(workflowStatus.id, workflowStatus.name, workflowStatus.category, workflowStatus.position)
+      .orderBy(asc(workflowStatus.position))
+    statusMapping = checkStatusMapping({ usage: used, target: targetWorkflow, statusMap: body.statusMap })
+  }
+
   // Lock in id order, like the bulk edit, so the two can't deadlock.
   await tx.select({ id: issue.id }).from(issue).where(inArray(issue.id, ids)).orderBy(asc(issue.id)).for('update')
 
@@ -210,5 +229,12 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     from (values ${values}) as v(id, number)
     where issue.id = v.id
   `)
+  if (statusMapping) {
+    const moved = sql.join(
+      ids.map((issueId) => sql`${issueId}::uuid`),
+      sql`, `,
+    )
+    await replaceStatuses(tx, sql`issue.id in (${moved})`, statusMapping)
+  }
   return ids
 }

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { ada, hierarchy, makeIssue, project } from '../../test/fixtures'
+import { ada, hierarchy, makeIssue, project, workflow } from '../../test/fixtures'
 import { buildCardRecords } from './cardRecords'
 
 const TODAY = '2026-12-18'
-const IN_BRK = { projectId: project.id, sections: project.sections }
+const IN_BRK = { projectId: project.id, sections: project.sections, workflow, workflows: [workflow] }
 
 describe('buildCardRecords', () => {
   it('E54: assignee key and name come from the user; unassigned uses the fixed key', () => {
@@ -32,7 +32,7 @@ describe('buildCardRecords', () => {
     const [late, done, today, none] = buildCardRecords(
       [
         makeIssue({ dueDate: '2026-12-17' }),
-        makeIssue({ dueDate: '2026-12-17', status: 'done' }),
+        makeIssue({ dueDate: '2026-12-17', statusId: 'st-done', statusCategory: 'done' }),
         makeIssue({ dueDate: '2026-12-18' }),
         makeIssue({ dueDate: null }),
       ],
@@ -76,7 +76,7 @@ describe('buildCardRecords: sections', () => {
     const rootA = makeIssue({ id: 'ra', sectionId: 's1' })
     const rootB = makeIssue({ id: 'rb', sectionId: 's2' })
     const child = makeIssue({ id: 'ca', parentId: 'ra' })
-    const recs = buildCardRecords([rootA, rootB, child], [hierarchy], [], TODAY, { projectId: 'p-brk', sections })
+    const recs = buildCardRecords([rootA, rootB, child], [hierarchy], [], TODAY, { projectId: 'p-brk', sections, workflow, workflows: [workflow] })
     expect(recs.map((r) => [r.sectionKey, r.sectionName])).toEqual([
       ['s1', 'Doing'],
       ['s2', 'Doing'],
@@ -92,6 +92,8 @@ describe('buildCardRecords: sections', () => {
     })
     const recs = buildCardRecords([extra], [hierarchy], [], TODAY, {
       projectId: 'p-ops',
+      workflow,
+      workflows: [workflow],
       sections: [
         { id: 'o1', name: 'One', position: 0 },
         { id: 'o2', name: 'Two', position: 1 },
@@ -102,7 +104,7 @@ describe('buildCardRecords: sections', () => {
 
   it('E32: a section that is not among the project\'s sections is "Unknown section"', () => {
     const lost = makeIssue({ sectionId: 'gone' })
-    expect(buildCardRecords([lost], [hierarchy], [], TODAY, { projectId: 'p-brk', sections })[0]).toMatchObject({
+    expect(buildCardRecords([lost], [hierarchy], [], TODAY, { projectId: 'p-brk', sections, workflow, workflows: [workflow] })[0]).toMatchObject({
       sectionKey: 'unknown',
       sectionName: 'Unknown section',
     })

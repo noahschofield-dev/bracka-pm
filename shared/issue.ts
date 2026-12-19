@@ -2,15 +2,7 @@
 // Keep this file free of runtime dependencies so both sides can import it.
 import type { TypeMap } from './hierarchy.ts'
 import type { DescriptionFormat } from './richText.ts'
-
-export const ISSUE_STATUSES = ['todo', 'in_progress', 'done'] as const
-export type IssueStatus = (typeof ISSUE_STATUSES)[number]
-
-export const ISSUE_STATUS_LABELS: Record<IssueStatus, string> = {
-  todo: 'To do',
-  in_progress: 'In progress',
-  done: 'Done',
-}
+import type { StatusCategory, StatusMap } from './workflow.ts'
 
 export const ISSUE_PRIORITIES = ['highest', 'high', 'medium', 'low', 'lowest'] as const
 export type IssuePriority = (typeof ISSUE_PRIORITIES)[number]
@@ -59,7 +51,12 @@ export interface Issue {
   key: string
   title: string
   description: string | null
-  status: IssueStatus
+  /** The issue's status: one of the statuses of its home project's workflow (see shared/workflow.ts). */
+  statusId: string
+  /** The category of that status. */
+  statusCategory: StatusCategory
+  /** When the issue entered a Done status (ISO string), or null while its status isn't Done. */
+  completedAt: string | null
   /** The issue's type (see shared/hierarchy.ts). Its level is the type's level. */
   typeId: string
   /** The parent issue, on a level that fits the scheme's mode (one level up in strict mode). Null when there is none. */
@@ -93,7 +90,8 @@ export interface NewIssue {
   title: string
   description?: string
   descriptionFormat?: DescriptionFormat
-  status?: IssueStatus
+  /** Defaults to the first To do status of the project's workflow. */
+  statusId?: string
   typeId?: string
   parentId?: string
   assigneeId?: string | null
@@ -109,7 +107,7 @@ export interface IssueUpdate {
   title?: string
   description?: string | null
   descriptionFormat?: DescriptionFormat
-  status?: IssueStatus
+  statusId?: string
   typeId?: string
   parentId?: string | null
   assigneeId?: string | null
@@ -147,7 +145,7 @@ export const SUBTREE_DEPTH_MAX = 1000
 /** Body of POST /api/issues/bulk. At least one change besides ids. */
 export interface BulkIssueUpdate {
   ids: string[]
-  status?: IssueStatus
+  statusId?: string
   assigneeId?: string | null
   priority?: IssuePriority
   addLabels?: string[]
@@ -160,6 +158,8 @@ export interface MoveToProjectBody {
   detach?: boolean
   /** Needed when the target project uses another hierarchy scheme: each type being moved -> a type there. */
   typeMap?: TypeMap
+  /** Needed when the target project uses another workflow: each status being moved -> a status there. */
+  statusMap?: StatusMap
 }
 
 /** `movedIds` lists the moved issue and all its descendants, root first. */

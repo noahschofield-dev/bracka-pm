@@ -1,7 +1,10 @@
 import { PlusIcon } from '@phosphor-icons/react'
 import PageButton from '../../components/Buttons/PageButton'
 import { canHaveChild, findType, maxDepthOf, type Hierarchy } from '../../../shared/hierarchy.ts'
-import { ISSUE_STATUS_LABELS, type Issue, type IssueRollup } from '../../../shared/issue.ts'
+import type { Issue, IssueRollup } from '../../../shared/issue.ts'
+import type { Workflow } from '../../../shared/workflow.ts'
+import StatusBadge from '../workflows/StatusBadge'
+import { statusView } from '../workflows/workflows'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
 import { issueDepths } from './issueDepth'
 import { childrenOf } from './issueForm'
@@ -10,6 +13,8 @@ interface ChildIssuesProps {
   issue: Issue
   issues: Issue[]
   hierarchy: Hierarchy | null
+  /** Every workflow, for the status of each child. Null while loading or when they couldn't be loaded. */
+  workflows: Workflow[] | null
   rollup: IssueRollup | null
   onOpenIssue: (id: string) => void
   onAddChild: (parentId: string) => void
@@ -18,7 +23,7 @@ interface ChildIssuesProps {
 }
 
 /** Direct children with roll-up progress, and the "Add child issue" button. */
-export default function ChildIssues({ issue, issues, hierarchy, rollup, onOpenIssue, onAddChild, readOnly = false }: ChildIssuesProps) {
+export default function ChildIssues({ issue, issues, hierarchy, workflows, rollup, onOpenIssue, onAddChild, readOnly = false }: ChildIssuesProps) {
   const children = childrenOf(issues, issue.id)
   // The depth only matters with a max depth, so it's only worked out then.
   const depth = hierarchy && maxDepthOf(hierarchy) !== null ? (issueDepths(issues).get(issue.id) ?? 0) : 0
@@ -54,6 +59,7 @@ export default function ChildIssues({ issue, issues, hierarchy, rollup, onOpenIs
         <ul className="issue-children">
           {children.map((child) => {
             const type = hierarchy ? findType(hierarchy, child.typeId)?.type : undefined
+            const status = statusView(workflows, child)
             return (
               <li key={child.id} className="issue-children__row">
                 {type && <IssueTypeIcon icon={type.icon} color={type.color} label={type.name} />}
@@ -61,7 +67,9 @@ export default function ChildIssues({ issue, issues, hierarchy, rollup, onOpenIs
                   {child.key}
                 </button>
                 <span className="issue-children__title">{child.title}</span>
-                <span className="issue-children__status">{ISSUE_STATUS_LABELS[child.status]}</span>
+                <span className="issue-children__status">
+                  <StatusBadge name={status.name} color={status.color} />
+                </span>
               </li>
             )
           })}

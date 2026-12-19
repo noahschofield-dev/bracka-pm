@@ -101,7 +101,7 @@ describe('Status, Priority and Assignee cells (E52, E58)', () => {
     render(<StatusCell row={row} store={store} />)
     await user().click(screen.getByRole('button', { name: 'Edit status for BRK-12, currently To do' }))
     await user().selectOptions(await screen.findByLabelText('Status of BRK-12'), 'Done')
-    expect(actions.updateIssue).toHaveBeenCalledWith('i1', { status: 'done' }, 'status')
+    expect(actions.updateIssue).toHaveBeenCalledWith('i1', { statusId: 'st-done' }, 'status')
     expect(actions.updateIssue).toHaveBeenCalledTimes(1)
   })
 
@@ -291,7 +291,7 @@ describe('read-only cells (E59)', () => {
   it('E59: progress shows "3/8" with aria-valuetext; a leaf has no progressbar', () => {
     const parent = makeIssue({ id: 'p', number: 1, typeId: 't-story' })
     const kids = Array.from({ length: 8 }, (_, i) =>
-      makeIssue({ id: `k${i}`, number: 10 + i, typeId: 't-sub', parentId: 'p', status: i < 3 ? 'done' : 'todo' }),
+      makeIssue({ id: `k${i}`, number: 10 + i, typeId: 't-sub', parentId: 'p', ...(i < 3 ? { statusId: 'st-done', statusCategory: 'done' } : { statusId: 'st-todo', statusCategory: 'todo' }) }),
     )
     const { store, rows } = makeStore([parent, ...kids])
     const { unmount } = render(<ProgressCell row={issueRow(rows, 'p')} store={store} />)

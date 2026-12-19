@@ -23,6 +23,8 @@ import {
 } from '../hierarchy/rules.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
 import { defaultSchemeId, loadScheme } from '../hierarchy/schemes.ts'
+import { defaultWorkflowId, loadWorkflow } from '../workflows/workflows.ts'
+import { projectStatusUsage, switchProjectWorkflow } from '../projects/workflow.ts'
 import { loadProject, loadProjects } from '../projects/queries.ts'
 import { archivedMessage, assertKeyAvailable } from '../projects/rules.ts'
 import { projectTypeUsage, switchProjectScheme } from '../projects/scheme.ts'
@@ -53,11 +55,16 @@ const createBody = z.object({
   icon: iconSchema.optional(),
   color: colorSchema.optional(),
   schemeId: z.uuid('Invalid scheme id').optional(),
+  workflowId: z.uuid('Invalid workflow id').optional(),
 })
 
 // Each type in use -> a type of the target scheme. Keys and values are type ids.
 const typeMapSchema = z.record(z.uuid('Invalid type id'), z.uuid('Invalid type id'), 'typeMap must be an object of type ids')
 const switchSchemeBody = z.object({ schemeId: z.uuid('Invalid scheme id'), typeMap: typeMapSchema.optional() })
+
+// Each status in use -> a status of the target workflow. Keys and values are status ids.
+const statusMapSchema = z.record(z.uuid('Invalid status id'), z.uuid('Invalid status id'), 'statusMap must be an object of status ids')
+const switchWorkflowBody = z.object({ workflowId: z.uuid('Invalid workflow id'), statusMap: statusMapSchema.optional() })
 
 const updateBody = z
   .object({
@@ -123,6 +130,13 @@ export const projectsRoutes = new Hono<AuthEnv>()
           schemeId = (await defaultSchemeId(tx)) ?? undefined
           if (!schemeId) throw new Error('There is no default hierarchy scheme')
         }
+        let workflowId = parsed.data.workflowId
+        if (workflowId) {
+          if (!(await loadWorkflow(tx, workflowId))) throw new HierarchyRuleError('Workflow not found', { field: 'workflowId' })
+        } else {
+          workflowId = (await defaultWorkflowId(tx)) ?? undefined
+          if (!workflowId) throw new Error('There is no default workflow')
+        }
         const [row] = await tx
           .insert(project)
           .values({
@@ -130,6 +144,7 @@ export const projectsRoutes = new Hono<AuthEnv>()
             key,
             description: description ?? null,
             schemeId,
+            workflowId,
             icon: icon ?? DEFAULT_PROJECT_ICON,
             color: color ?? DEFAULT_PROJECT_COLOR,
             createdBy: c.get('user').id,
@@ -197,6 +212,32 @@ export const projectsRoutes = new Hono<AuthEnv>()
       const parsed = switchSchemeBody.safeParse(await c.req.json().catch(() => null))
       if (!parsed.success) return validationErrorResponse(c, parsed.error)
       await withHierarchyLock((tx) => switchProjectScheme(tx, id, parsed.data))
+      return c.json({ project: await loadProject(db, id) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // The statuses the project's own issues use, with counts. Works for archived projects too.
+  .get('/:id/status-usage', async (c) => {
+    try {
+      const id = parseId(c.req.param('id'))
+      const [found] = await db.select({ id: project.id }).from(project).where(eq(project.id, id))
+      if (!found) throw notFound()
+      return c.json({ statuses: await projectStatusUsage(db, id) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Use another workflow. Every status the project's issues use must be mapped to a status of the
+  // new workflow, unless the project has no issues.
+  .post('/:id/workflow', async (c) => {
+    try {
+      const id = parseId(c.req.param('id'))
+      const parsed = switchWorkflowBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+      await withHierarchyLock((tx) => switchProjectWorkflow(tx, id, parsed.data))
       return c.json({ project: await loadProject(db, id) })
     } catch (err) {
       return ruleErrorResponse(c, err)

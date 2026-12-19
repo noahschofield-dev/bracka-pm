@@ -13,6 +13,7 @@ import MoveToProjectModal from '../features/issues/MoveToProjectModal'
 import { useCurrentProject, useProjects } from '../features/projects/projectsContext'
 import { useIssueLookups } from '../features/issues/useIssueLookups'
 import { useIssues } from '../features/issues/useIssues'
+import { workflowById, workflowOfStatus } from '../features/workflows/workflows'
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut'
 import { findType } from '../../shared/hierarchy.ts'
 import type { Issue, MoveToProjectBody } from '../../shared/issue.ts'
@@ -23,6 +24,8 @@ import './BoardPage.scss'
 export default function BoardPage() {
   const project = useCurrentProject()
   const { projects } = useProjects()
+  const { schemes, hierarchyError, workflows, workflowsError, reloadWorkflows, users, usersError, labels, addLabels, currentUser } =
+    useIssueLookups()
   const {
     issues,
     loading,
@@ -37,10 +40,11 @@ export default function BoardPage() {
     addToProject,
     removeFromProject,
     setSection,
-  } = useIssues(project.id)
+  } = useIssues(project.id, workflows)
   // An archived project can be read but not changed.
   const readOnly = project.archivedAt !== null
-  const { schemes, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
+  // The board's columns: the project's own workflow.
+  const boardWorkflow = workflowById(workflows, project.workflowId)
   const [groupBy, setGroupBy] = useState<GroupBy>(readGroupBy)
   const [createOpen, setCreateOpen] = useState(false)
   // Changing the key remounts the dialog, so every open starts from a fresh form.
@@ -189,6 +193,15 @@ export default function BoardPage() {
     return saved
   }
 
+  /** A drop the card's own workflow can't take: the card went back, so say why. */
+  function onMoveRefused(id: string, columnId: string) {
+    const issue = issues.find((other) => other.id === id)
+    if (!issue || !boardWorkflow) return
+    const column = boardWorkflow.statuses.find((status) => status.id === columnId)
+    const home = workflowOfStatus(workflows, issue.statusId)
+    setError(`${issue.key} uses the workflow "${home?.name ?? 'of its project'}", which has no status that matches "${column?.name ?? 'that column'}".`)
+  }
+
   function openDetails(id: string) {
     setDetailsId(id)
     setDetailsOpen(true)
@@ -235,8 +248,13 @@ export default function BoardPage() {
         </p>
       )}
       <div ref={boardRef} className="board-page__board" tabIndex={-1}>
-        {loading ? (
+        {loading || (!workflows && !workflowsError) ? (
           <p className="board-page__status">Loading…</p>
+        ) : !boardWorkflow || !workflows ? (
+          <div className="board-page__error" role="alert">
+            <p>Could not load the board's columns: {workflowsError ?? "the project's workflow wasn't found."}</p>
+            <PageButton title="Try again" variant="secondary" onClick={() => void reloadWorkflows()} />
+          </div>
         ) : (
           <KanbanBoard
             issues={issues}
@@ -245,9 +263,15 @@ export default function BoardPage() {
             groupBy={groupBy}
             projectId={project.id}
             sections={project.sections}
-            onMoveIssue={(id, status) => {
+            workflow={boardWorkflow}
+            workflows={workflows}
+            onMoveRefused={onMoveRefused}
+            onMoveIssue={(id, statusId) => {
               setError(null)
-              void moveIssueStatus(id, status)
+              // The status may be gone (deleted by someone else): then the columns are out of date too.
+              void moveIssueStatus(id, statusId).then((ok) => {
+                if (!ok) void reloadWorkflows()
+              })
             }}
             onOpenIssue={openDetails}
             readOnly={readOnly}
@@ -273,6 +297,8 @@ export default function BoardPage() {
         issue={detailsIssue}
         issues={issues}
         hierarchy={detailsIssue ? schemeOfType(schemes, detailsIssue.typeId) : null}
+        workflows={workflows}
+        workflowsLoading={!workflows && !workflowsError}
         users={users}
         labels={labels}
         currentUser={currentUser}
@@ -312,6 +338,8 @@ export default function BoardPage() {
         issues={issues}
         projects={projects}
         schemes={schemes}
+        workflows={workflows}
+        workflowsLoading={!workflows && !workflowsError}
         onClose={() => setMoveOpen(false)}
         onMove={onMoveToProject}
       />

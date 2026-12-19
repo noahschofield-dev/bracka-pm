@@ -12,6 +12,8 @@ import LoginPage from './pages/LoginPage'
 import ProjectsPage from './pages/ProjectsPage'
 import RegisterPage from './pages/RegisterPage'
 import SectionsPage from './pages/SectionsPage'
+import WorkflowPage from './pages/WorkflowPage'
+import WorkflowsPage from './pages/WorkflowsPage'
 
 export default function App() {
   return (
@@ -37,6 +39,8 @@ export default function App() {
             <Route path="/list" element={<LegacyProjectRedirect page="list" />} />
             <Route path="/settings/hierarchy-schemes" element={<HierarchySchemesPage />} />
             <Route path="/settings/hierarchy-schemes/:schemeId" element={<IssueHierarchyPage />} />
+            <Route path="/settings/workflows" element={<WorkflowsPage />} />
+            <Route path="/settings/workflows/:workflowId" element={<WorkflowPage />} />
             <Route path="/settings/issue-hierarchy" element={<Navigate to="/settings/hierarchy-schemes" replace />} />
             <Route path="*" element={<p>Page not found</p>} />
           </Route>

@@ -9,16 +9,11 @@ import {
 } from '@phosphor-icons/react'
 import PageButton from '../../components/Buttons/PageButton'
 import type { HierarchyScheme } from '../../../shared/hierarchy.ts'
-import {
-  ISSUE_PRIORITIES,
-  ISSUE_PRIORITY_LABELS,
-  ISSUE_STATUSES,
-  ISSUE_STATUS_LABELS,
-  type IssuePriority,
-  type IssueStatus,
-} from '../../../shared/issue.ts'
+import { ISSUE_PRIORITIES, ISSUE_PRIORITY_LABELS, type IssuePriority } from '../../../shared/issue.ts'
+import type { Workflow } from '../../../shared/workflow.ts'
 import type { UserSummary } from '../../../shared/user.ts'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
+import { StatusDot } from '../workflows/StatusBadge'
 import { MultiOptionSelect, OptionSelect } from '../issues/fields'
 import PriorityIcon from '../issues/PriorityIcon'
 import ColumnsMenu from './ColumnsMenu'
@@ -30,6 +25,8 @@ interface ListToolbarProps {
   onChange: (query: ListQuery) => void
   /** The schemes the listed issues use, the open project's first. Null when they couldn't be loaded. */
   hierarchies: HierarchyScheme[] | null
+  /** The workflows the listed issues use, the open project's first. Null when they couldn't be loaded. */
+  workflows: Workflow[] | null
   /** Null when the people couldn't be loaded. */
   users: UserSummary[] | null
   labels: string[]
@@ -44,7 +41,6 @@ interface ListToolbarProps {
 const SEARCH_DELAY_MS = 250
 const EXPAND_HINT = 'Clear the search and filters to expand or collapse everything'
 
-const STATUS_OPTIONS = ISSUE_STATUSES.map((value) => ({ value, label: ISSUE_STATUS_LABELS[value] }))
 const PRIORITY_OPTIONS = ISSUE_PRIORITIES.map((value) => ({
   value,
   label: ISSUE_PRIORITY_LABELS[value],
@@ -75,6 +71,7 @@ export default function ListToolbar({
   query,
   onChange,
   hierarchies,
+  workflows,
   users,
   labels,
   currentUser,
@@ -112,6 +109,21 @@ export default function ListToolbar({
     setSentQ(next)
     if (next !== query.q) onChange({ ...query, q: next })
   }
+
+  // The open project's statuses by their names; those of other workflows get the workflow's name, so
+  // same-named statuses can be told apart.
+  const statusOptions = useMemo(
+    () =>
+      (workflows ?? []).flatMap((workflow, index) =>
+        workflow.statuses.map((status) => ({
+          value: status.id,
+          label: index === 0 ? status.name : `${status.name} (${workflow.name})`,
+          icon: <StatusDot color={status.color} />,
+        })),
+      ),
+    [workflows],
+  )
+  const knownStatusIds = useMemo(() => new Set(statusOptions.map((option) => option.value)), [statusOptions])
 
   const typeOptions = useMemo(
     () =>
@@ -179,12 +191,13 @@ export default function ListToolbar({
         />
       </Field>
       <Field id="list-filter-status" label="Status">
-        <MultiOptionSelect<IssueStatus>
+        <MultiOptionSelect
           id="list-filter-status"
-          options={STATUS_OPTIONS}
-          value={query.statuses}
+          options={statusOptions}
+          value={query.statuses.filter((id) => knownStatusIds.has(id))}
           onChange={(statuses) => set({ statuses })}
           placeholder="Any status"
+          disabled={workflows === null}
         />
       </Field>
       <Field id="list-filter-assignee" label="Assignee">

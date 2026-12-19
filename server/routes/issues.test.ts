@@ -1,9 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createIssue, getHierarchy, hierarchyPath, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterAll(closeDatabase)
 
 const json = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) })
@@ -20,7 +24,7 @@ describe('/api/issues', () => {
     const created = await api('/api/issues', { ...json({ projectId: await defaultProjectId(), title: '  Fix login  ' }), cookie })
     expect(created.status).toBe(201)
     const { issue } = await body<{ issue: Issue }>(created)
-    expect(issue).toMatchObject({ number: 1, title: 'Fix login', status: 'todo', description: null })
+    expect(issue).toMatchObject({ number: 1, title: 'Fix login', statusId: statusIds.todo, description: null })
 
     const list = await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie })
     expect((await body<{ issues: Issue[] }>(list)).issues).toHaveLength(1)
@@ -39,11 +43,11 @@ describe('/api/issues', () => {
 
     const res = await api(`/api/issues/${issue.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status: 'done' }),
+      body: JSON.stringify({ statusId: statusIds.done }),
       cookie,
     })
     expect(res.status).toBe(200)
-    expect((await body<{ issue: Issue }>(res)).issue.status).toBe('done')
+    expect((await body<{ issue: Issue }>(res)).issue.statusId).toBe(statusIds.done)
   })
 
   it('returns 404 for an id that is not a UUID', async () => {
@@ -282,15 +286,15 @@ describe('E27-E29', () => {
   it('E27: status-only PATCH works as before', async () => {
     const { cookie } = await signUp()
     const t = await createIssue(cookie, { title: 'T' })
-    const res = await api(`/api/issues/${t.id}`, { ...send('PATCH', { status: 'done' }), cookie })
+    const res = await api(`/api/issues/${t.id}`, { ...send('PATCH', { statusId: statusIds.done }), cookie })
     expect(res.status).toBe(200)
-    expect((await body<IssueRes>(res)).issue).toMatchObject({ status: 'done', rank: t.rank })
+    expect((await body<IssueRes>(res)).issue).toMatchObject({ statusId: statusIds.done, rank: t.rank })
   })
 
   it('E28: unknown issue -> 404 (plain and with tree fields); unknown parentId -> 400', async () => {
     const { cookie } = await signUp()
     const unknown = '11111111-1111-4111-8111-111111111111'
-    expect((await api(`/api/issues/${unknown}`, { ...send('PATCH', { status: 'done' }), cookie })).status).toBe(404)
+    expect((await api(`/api/issues/${unknown}`, { ...send('PATCH', { statusId: statusIds.done }), cookie })).status).toBe(404)
     expect((await api(`/api/issues/${unknown}`, { ...send('PATCH', { parentId: null }), cookie })).status).toBe(404)
     const t = await createIssue(cookie, { title: 'T' })
     const res = await api(`/api/issues/${t.id}`, { ...send('PATCH', { parentId: unknown }), cookie })

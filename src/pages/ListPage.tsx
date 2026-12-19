@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router'
 import PageButton from '../components/Buttons/PageButton'
 import PageHeader from '../components/PageHeader/PageHeader'
 import { listedSchemes, schemeById, schemeOfType } from '../features/hierarchy/schemes'
+import { listedWorkflows } from '../features/workflows/workflows'
 import { findType } from '../../shared/hierarchy.ts'
 import BulkBar from '../features/list/BulkBar'
 import BulkEditModal from '../features/list/BulkEditModal'
@@ -118,11 +119,11 @@ type MoveHow = 'up' | 'down' | 'drop' | 'menu' | 'modal' | 'promote'
 export default function ListPage() {
   const project = useCurrentProject()
   const { projects } = useProjects()
+  const { schemes, hierarchyError, workflows, workflowsError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
   const { issues, loading, error, reload, addIssue, updateIssue, moveIssue, promoteIssue, moveToProject, bulkUpdate } =
-    useIssues(project.id)
+    useIssues(project.id, workflows)
   // An archived project can be read but not changed.
   const readOnly = project.archivedAt !== null
-  const { schemes, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
   const { data: session } = useSession()
   const currentUserId = session?.user?.id ?? null
   const [searchParams, setSearchParams] = useSearchParams()
@@ -168,6 +169,8 @@ export default function ListPage() {
   const hierarchies = useMemo(() => listedSchemes(schemes, issues, project.schemeId), [schemes, issues, project.schemeId])
   // What the cells read (only whether it is loaded): the open project's scheme.
   const hierarchy = useMemo(() => schemeById(schemes, project.schemeId), [schemes, project.schemeId])
+  // The workflows the list needs: the project's, plus any used by items added from other projects.
+  const listed = useMemo(() => listedWorkflows(workflows, issues, project.workflowId), [workflows, issues, project.workflowId])
   const { rows, matchIds, filtered } = useMemo(
     () =>
       buildListRows({
@@ -175,6 +178,7 @@ export default function ListPage() {
         issues,
         hierarchies,
         users,
+        workflows: listed,
         rollups,
         query,
         currentUserId,
@@ -183,7 +187,7 @@ export default function ListPage() {
         pinnedIds,
         addingUnder,
       }),
-    [project.id, issues, hierarchies, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder],
+    [project.id, issues, hierarchies, users, listed, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder],
   )
   const issuesById = useMemo(() => new Map(issues.map((issue) => [issue.id, issue])), [issues])
   const neighbours = useMemo(() => siblingNeighbours(rows), [rows])
@@ -197,6 +201,7 @@ export default function ListPage() {
     createListStore({
       issuesById: new Map(),
       hierarchy: null,
+      workflows: null,
       users: null,
       labels: [],
       currentUser: null,
@@ -220,8 +225,8 @@ export default function ListPage() {
   const selectAll = visibleIds.length > 0 && selectedVisible === visibleIds.length ? 'all' : selectedVisible > 0 ? 'some' : 'none'
 
   useEffect(() => {
-    store.set({ issuesById, hierarchy, users, labels, currentUser, sortActive, readOnly, neighbours, selectAll })
-  }, [store, issuesById, hierarchy, users, labels, currentUser, sortActive, readOnly, neighbours, selectAll])
+    store.set({ issuesById, hierarchy, workflows, workflowsLoading: !workflows && !workflowsError, users, labels, currentUser, sortActive, readOnly, neighbours, selectAll })
+  }, [store, issuesById, hierarchy, workflows, workflowsError, users, labels, currentUser, sortActive, readOnly, neighbours, selectAll])
 
   // After a move the row is gone, so focus goes to the tree (once the dialog has closed).
   useEffect(() => {
@@ -503,6 +508,7 @@ export default function ListPage() {
         query={query}
         onChange={changeQuery}
         hierarchies={hierarchies}
+        workflows={listed}
         users={users}
         labels={labels}
         currentUser={currentUser}
@@ -519,6 +525,7 @@ export default function ListPage() {
         </p>
       )}
       {hierarchyError && <p className="list-page__error" role="alert">Could not load issue types: {hierarchyError}</p>}
+      {workflowsError && <p className="list-page__error" role="alert">Could not load statuses: {workflowsError}</p>}
       {usersError && <p className="list-page__error" role="alert">Could not load people: {usersError}</p>}
       {alert && (
         <p className="list-page__error" role="alert">
@@ -583,6 +590,8 @@ export default function ListPage() {
         issues={issues}
         projects={projects}
         schemes={schemes}
+        workflows={workflows}
+        workflowsLoading={!workflows && !workflowsError}
         onClose={() => setMoveProjectOpen(false)}
         onMove={onMoveToProject}
       />
@@ -590,6 +599,8 @@ export default function ListPage() {
         open={bulkOpen}
         ids={bulkIds}
         issues={issues}
+        workflows={workflows}
+        workflowsLoading={!workflows && !workflowsError}
         users={users}
         labels={labels}
         onClose={() => setBulkOpen(false)}

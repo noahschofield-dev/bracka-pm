@@ -35,7 +35,7 @@ describe('listQuery', () => {
   })
 
   it('E21: unknown values are dropped', () => {
-    const q = parse('status=blocked&priority=x&due=soon&sort=labels&dir=up')
+    const q = parse('priority=x&due=soon&sort=labels&dir=up')
     expect(q).toEqual(EMPTY_LIST_QUERY)
     expect(parse('sort=nope').sort).toBeNull()
   })

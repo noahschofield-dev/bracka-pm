@@ -5,6 +5,7 @@ import { issuesRoutes } from './routes/issues.ts'
 import { labelsRoutes } from './routes/labels.ts'
 import { projectsRoutes } from './routes/projects.ts'
 import { usersRoutes } from './routes/users.ts'
+import { workflowsRoutes } from './routes/workflows.ts'
 
 /**
  * The API as a Hono app, without starting a server. `server/index.ts` serves it;
@@ -16,6 +17,7 @@ export const app = new Hono()
 app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
 
 app.route('/api/hierarchy-schemes', hierarchySchemesRoutes)
+app.route('/api/workflows', workflowsRoutes)
 app.route('/api/issues', issuesRoutes)
 app.route('/api/projects', projectsRoutes)
 app.route('/api/users', usersRoutes)

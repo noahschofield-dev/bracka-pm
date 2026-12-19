@@ -6,13 +6,17 @@ import Modal from '../components/Modal/Modal'
 import PageHeader from '../components/PageHeader/PageHeader'
 import type { HierarchyScheme } from '../../shared/hierarchy.ts'
 import type { Project } from '../../shared/project.ts'
+import type { Workflow } from '../../shared/workflow.ts'
 import { listSchemes } from '../features/hierarchy/api'
 import { schemeById } from '../features/hierarchy/schemes'
 import IssueTypeIcon from '../features/hierarchy/IssueTypeIcon'
 import { archiveProject, restoreProject } from '../features/projects/api'
 import ChangeSchemeModal from '../features/projects/ChangeSchemeModal'
+import ChangeWorkflowModal from '../features/projects/ChangeWorkflowModal'
 import ProjectModal from '../features/projects/ProjectModal'
 import { useProjects } from '../features/projects/projectsContext'
+import { listWorkflows } from '../features/workflows/api'
+import { workflowById } from '../features/workflows/workflows'
 import './ProjectsPage.scss'
 
 type ModalMode = { kind: 'add' } | { kind: 'edit'; project: Project }
@@ -25,6 +29,10 @@ export default function ProjectsPage() {
   const [schemes, setSchemes] = useState<HierarchyScheme[] | null>(null)
   const [schemesLoading, setSchemesLoading] = useState(true)
   const [schemesError, setSchemesError] = useState<string | null>(null)
+  const [workflows, setWorkflows] = useState<Workflow[] | null>(null)
+  const [workflowsLoading, setWorkflowsLoading] = useState(true)
+  const [workflowsError, setWorkflowsError] = useState<string | null>(null)
+  const [workflowModal, setWorkflowModal] = useState<{ project: Project; key: number; open: boolean } | null>(null)
   const [schemeModal, setSchemeModal] = useState<{ project: Project; key: number; open: boolean } | null>(null)
   const [archiving, setArchiving] = useState<Project | null>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -53,6 +61,25 @@ export default function ProjectsPage() {
     void loadSchemes()
   }, [loadSchemes])
 
+  // Loaded apart from the schemes, so one failing doesn't affect the other.
+  const loadWorkflows = useCallback(async () => {
+    setWorkflowsLoading(true)
+    setWorkflowsError(null)
+    try {
+      setWorkflows(await listWorkflows())
+    } catch (err) {
+      setWorkflows(null)
+      setWorkflowsError(err instanceof Error ? err.message : null)
+    } finally {
+      setWorkflowsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch
+    void loadWorkflows()
+  }, [loadWorkflows])
+
   const shown = showArchived ? projects : projects.filter((p) => p.archivedAt === null)
 
   function openModal(mode: ModalMode) {
@@ -63,6 +90,11 @@ export default function ProjectsPage() {
   function openSchemeModal(project: Project) {
     counter.current += 1
     setSchemeModal({ project, key: counter.current, open: true })
+  }
+
+  function openWorkflowModal(project: Project) {
+    counter.current += 1
+    setWorkflowModal({ project, key: counter.current, open: true })
   }
 
   function openArchive(project: Project) {
@@ -187,6 +219,12 @@ export default function ProjectsPage() {
                           onClick={() => openSchemeModal(project)}
                         />
                         <PageButton
+                          title="Workflow"
+                          variant="secondary"
+                          aria-label={`Change the workflow of ${project.name}`}
+                          onClick={() => openWorkflowModal(project)}
+                        />
+                        <PageButton
                           title="Archive"
                           variant="tertiary"
                           aria-label={`Archive ${project.name}`}
@@ -209,6 +247,8 @@ export default function ProjectsPage() {
           mode={modal.mode}
           schemes={schemes}
           schemesLoading={schemesLoading}
+          workflows={workflows}
+          workflowsLoading={workflowsLoading}
           onClose={() => setModal((current) => (current ? { ...current, open: false } : null))}
           onSaved={(project) => {
             upsertProject(project)
@@ -233,6 +273,25 @@ export default function ProjectsPage() {
             setSchemeModal((current) => (current ? { ...current, open: false } : null))
             // Switching changes the schemes' "used by" counts.
             void listSchemes().then(setSchemes, () => undefined)
+          }}
+        />
+      )}
+      {workflowModal && (
+        <ChangeWorkflowModal
+          key={workflowModal.key}
+          open={workflowModal.open}
+          project={workflowModal.project}
+          workflows={workflows}
+          workflowsLoading={workflowsLoading}
+          workflowsError={workflowsError}
+          onRetryWorkflows={() => void loadWorkflows()}
+          onClose={() => setWorkflowModal((current) => (current ? { ...current, open: false } : null))}
+          onSaved={(project) => {
+            upsertProject(project)
+            setAnnouncement(`${project.name} now uses ${workflowById(workflows, project.workflowId)?.name ?? 'the new workflow'}.`)
+            setWorkflowModal((current) => (current ? { ...current, open: false } : null))
+            // Switching changes the workflows' "used by" counts.
+            void listWorkflows().then(setWorkflows, () => undefined)
           }}
         />
       )}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { makeIssue, otherScheme, project, scheme } from '../../test/fixtures'
+import { makeIssue, otherScheme, project, scheme, workflow } from '../../test/fixtures'
 import { buildCardRecords } from './cardRecords'
 
-const IN_BRK = { projectId: project.id, sections: project.sections }
+const IN_BRK = { projectId: project.id, sections: project.sections, workflow, workflows: [workflow] }
 const TODAY = '2026-12-18'
 
 describe('buildCardRecords with two schemes', () => {

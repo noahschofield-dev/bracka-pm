@@ -2,10 +2,10 @@
 // computed from issues already loaded, so the UI updates the moment something changes.
 import type { Issue, IssueRollup } from './issue.ts'
 
-type RollupInput = Pick<Issue, 'id' | 'parentId' | 'status' | 'estimate'>
+type RollupInput = Pick<Issue, 'id' | 'parentId' | 'statusCategory' | 'estimate'>
 
 /**
- * Done, total and estimate sum over all descendants (every depth, excluding the issue itself).
+ * Done (any status in the Done category), total and estimate sum over all descendants (every depth, excluding the issue itself).
  * Issues without descendants are absent. `estimate` is null when no descendant has one.
  */
 export function computeRollups(issues: RollupInput[]): Map<string, IssueRollup> {
@@ -30,7 +30,7 @@ export function computeRollups(issues: RollupInput[]): Map<string, IssueRollup> 
       if (seen.has(next.id)) continue
       seen.add(next.id)
       total++
-      if (next.status === 'done') done++
+      if (next.statusCategory === 'done') done++
       if (next.estimate !== null) estimate = (estimate ?? 0) + next.estimate
       stack.push(...(byParent.get(next.id) ?? []))
     }

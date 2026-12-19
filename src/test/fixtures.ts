@@ -3,6 +3,7 @@ import type { Hierarchy, HierarchyScheme, IssueType } from '../../shared/hierarc
 import type { Issue } from '../../shared/issue.ts'
 import type { Project } from '../../shared/project.ts'
 import type { UserSummary } from '../../shared/user.ts'
+import type { Workflow } from '../../shared/workflow.ts'
 
 const type = (id: string, levelId: string, name: string, position: number, isDefault = false): IssueType => ({
   id,
@@ -88,11 +89,37 @@ export const flexibleScheme: HierarchyScheme = {
   ],
 }
 
+/** A synthetic workflow (the default): To do, In progress, Done. */
+export const workflow: Workflow = {
+  id: 'wf-1',
+  name: 'Default',
+  isDefault: true,
+  projectCount: 2,
+  statuses: [
+    { id: 'st-todo', name: 'To do', category: 'todo', color: '#475569', position: 0, issueCount: 0 },
+    { id: 'st-progress', name: 'In progress', category: 'in_progress', color: '#2563eb', position: 1, issueCount: 0 },
+    { id: 'st-done', name: 'Done', category: 'done', color: '#16a34a', position: 2, issueCount: 0 },
+  ],
+}
+
+/** A second synthetic workflow with other names: Draft (to do), In review (in progress), Published (done). */
+export const otherWorkflow: Workflow = {
+  id: 'wf-2',
+  name: 'Publishing',
+  isDefault: false,
+  projectCount: 0,
+  statuses: [
+    { id: 'st2-draft', name: 'Draft', category: 'todo', color: '#7c3aed', position: 0, issueCount: 0 },
+    { id: 'st2-review', name: 'In review', category: 'in_progress', color: '#d97706', position: 1, issueCount: 0 },
+    { id: 'st2-published', name: 'Published', category: 'done', color: '#0284c7', position: 2, issueCount: 0 },
+  ],
+}
+
 export const ada: UserSummary = { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' }
 export const bob: UserSummary = { id: 'u-bob', name: 'Bob Byron', email: 'bob@example.com' }
 export const users = [ada, bob]
 
-const projectDefaults = { description: null, schemeId: 'sch-1', icon: 'folder', archivedAt: null, previousKeys: [] as string[] } as const
+const projectDefaults = { description: null, schemeId: 'sch-1', workflowId: 'wf-1', icon: 'folder', archivedAt: null, previousKeys: [] as string[] } as const
 
 /** A synthetic default project (key BRK). */
 export const project: Project = {
@@ -133,7 +160,9 @@ export function makeIssue(overrides: Partial<Issue> = {}): Issue {
     title: `Issue ${counter}`,
     description: null,
     descriptionFormat: 'text',
-    status: 'todo',
+    statusId: 'st-todo',
+    statusCategory: 'todo',
+    completedAt: null,
     typeId: 't-task',
     parentId: null,
     sectionId: overrides.parentId ? null : 's-brk-1',

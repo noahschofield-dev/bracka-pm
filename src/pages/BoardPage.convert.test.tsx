@@ -7,12 +7,13 @@ import type { HierarchyScheme } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
 import type { Project } from '../../shared/project.ts'
 import * as hierarchyApi from '../features/hierarchy/api'
+import * as workflowsApi from '../features/workflows/api'
 import * as api from '../features/issues/api'
 import { SidePanelSlotContext } from '../components/Layout/SidePanelSlot'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
 import * as usersApi from '../features/users/api'
 import { ApiError } from '../lib/api'
-import { makeIssue, otherProject, project, scheme, users } from '../test/fixtures'
+import { makeIssue, otherProject, project, scheme, users, workflow } from '../test/fixtures'
 import BoardPage from './BoardPage'
 
 vi.mock('../components/KanbanBoard/KanbanBoard', () => ({
@@ -29,6 +30,7 @@ vi.mock('../components/KanbanBoard/KanbanBoard', () => ({
 vi.mock('../features/issues/fields', async () => await import('../test/fakeFields'))
 vi.mock('../features/issues/api')
 vi.mock('../features/hierarchy/api')
+vi.mock('../features/workflows/api')
 vi.mock('../features/users/api')
 
 const SESSION = vi.hoisted(() => ({ data: { user: { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' } } }))
@@ -68,6 +70,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
   vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
+  vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue([])
 })

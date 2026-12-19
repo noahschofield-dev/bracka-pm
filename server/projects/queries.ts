@@ -14,6 +14,7 @@ function toProject(row: ProjectRow, previousKeys: string[], sections: ProjectSec
     key: row.key,
     description: row.description,
     schemeId: row.schemeId,
+    workflowId: row.workflowId,
     icon: row.icon as IssueTypeIconName,
     color: row.color,
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,

@@ -1,5 +1,5 @@
 // The List page's search, filters and sort, and how they are kept in the URL.
-import { ISSUE_PRIORITIES, ISSUE_STATUSES, type IssuePriority, type IssueStatus } from '../../../shared/issue.ts'
+import { ISSUE_PRIORITIES, type IssuePriority } from '../../../shared/issue.ts'
 import { LIST_SORT_KEYS, type ListSortKey } from './listColumns'
 
 export const LIST_DUE_FILTERS = ['overdue', 'week'] as const
@@ -12,7 +12,8 @@ export interface ListQuery {
   q: string
   /** Issue type ids. */
   types: string[]
-  statuses: IssueStatus[]
+  /** Status ids (of any workflow). Unknown ids are ignored when filtering. */
+  statuses: string[]
   /** 'me', 'unassigned' or a user id. */
   assignees: string[]
   priorities: IssuePriority[]
@@ -56,7 +57,7 @@ export function parseListQuery(params: URLSearchParams): ListQuery {
   return {
     q: (params.get('q') ?? '').trim().slice(0, SEARCH_MAX).trim(),
     types: unique(params.getAll('type').filter(Boolean)),
-    statuses: known(params.getAll('status'), ISSUE_STATUSES),
+    statuses: unique(params.getAll('status').filter(Boolean)),
     assignees: unique(params.getAll('assignee').filter(Boolean)),
     priorities: known(params.getAll('priority'), ISSUE_PRIORITIES),
     labels: unique(params.getAll('label').filter(Boolean), true),

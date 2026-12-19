@@ -1,9 +1,5 @@
-import {
-  ISSUE_TYPE_COLORS,
-  ISSUE_TYPE_ICON_LABELS,
-  ISSUE_TYPE_ICONS,
-  type IssueTypeIconName,
-} from '../../../shared/hierarchy.ts'
+import { ISSUE_TYPE_ICON_LABELS, ISSUE_TYPE_ICONS, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import ColorField from './ColorField'
 import IssueTypeIcon from './IssueTypeIcon'
 import './IssueTypeModal.scss'
 
@@ -40,26 +36,7 @@ export default function IconColorFields({ name, icon, color, onIconChange, onCol
           ))}
         </div>
       </fieldset>
-      <fieldset className="issue-type-form__group">
-        <legend>Color</legend>
-        <div className="issue-type-form__options">
-          {ISSUE_TYPE_COLORS.map((value) => (
-            <label key={value.value} className="issue-type-form__option">
-              <input
-                type="radio"
-                name={`${name}-color`}
-                value={value.value}
-                checked={color === value.value}
-                aria-label={value.name}
-                onChange={() => onColorChange(value.value)}
-              />
-              <span className="issue-type-form__swatch">
-                <span className="issue-type-form__color" style={{ background: value.value }} />
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <ColorField name={name} color={color} onColorChange={onColorChange} />
     </>
   )
 }

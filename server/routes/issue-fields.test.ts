@@ -3,10 +3,14 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable, label, user } from '../db/schema.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createIssue, send, type ErrBody } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterAll(closeDatabase)
 
 const post = async (cookie: string, payload: object) =>
@@ -294,9 +298,9 @@ describe('E24-E29: patch', () => {
   it('E29: a status-only PATCH still works', async () => {
     const { cookie } = await signUp()
     const i = await createIssue(cookie, { title: 't' })
-    const res = await patch(cookie, i.id, { status: 'done' })
+    const res = await patch(cookie, i.id, { statusId: statusIds.done })
     expect(res.status).toBe(200)
-    expect((await body<{ issue: Issue }>(res)).issue.status).toBe('done')
+    expect((await body<{ issue: Issue }>(res)).issue.statusId).toBe(statusIds.done)
   })
 
   it('PATCH with an unknown assignee is refused', async () => {
@@ -314,7 +318,7 @@ describe('E30: roll-up estimates', () => {
     const a = await createIssue(cookie, { title: 'A', parentId: epic.id, estimate: 3 })
     await createIssue(cookie, { title: 'B', parentId: epic.id })
     await createIssue(cookie, { title: 'A1', parentId: a.id, typeId: ids['Sub-task'], estimate: 2 })
-    await createIssue(cookie, { title: 'A2', parentId: a.id, typeId: ids['Sub-task'], status: 'done' })
+    await createIssue(cookie, { title: 'A2', parentId: a.id, typeId: ids['Sub-task'], statusId: statusIds.done })
     const all = (await body<{ issues: Issue[] }>(await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie }))).issues
     const byTitle = (t: string) => all.find((i) => i.title === t)!
     expect(byTitle('Epic').rollup).toEqual({ done: 1, total: 4, estimate: 5 })

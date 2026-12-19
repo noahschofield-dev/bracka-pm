@@ -13,13 +13,14 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
-import { ISSUE_PRIORITIES, ISSUE_STATUSES } from '../../shared/issue.ts'
+import { ISSUE_PRIORITIES } from '../../shared/issue.ts'
 import { DESCRIPTION_FORMATS } from '../../shared/richText.ts'
 import { user } from './auth-schema.ts'
 import { issueType } from './hierarchy-schema.ts'
 import { project, projectSection } from './project-schema.ts'
+import { workflowStatus } from './workflow-schema.ts'
 
-export const issueStatus = pgEnum('issue_status', ISSUE_STATUSES)
+export const issueStatus = pgEnum('issue_status', ['todo', 'in_progress', 'done'])
 export const issuePriority = pgEnum('issue_priority', ISSUE_PRIORITIES)
 export const descriptionFormat = pgEnum('description_format', DESCRIPTION_FORMATS)
 
@@ -37,7 +38,12 @@ export const issue = pgTable(
     description: text('description'),
     // How `description` is stored: plain text, or HTML sanitized on the server.
     descriptionFormat: descriptionFormat('description_format').notNull().default('text'),
-    status: issueStatus('status').notNull().default('todo'),
+    // FROZEN: the status before workflows existed. Nothing reads or writes it any more (see status_id).
+    legacyStatus: issueStatus('status').notNull().default('todo'),
+    // The issue's status. It belongs to the workflow of the home project (I20).
+    statusId: uuid('status_id').notNull().references(() => workflowStatus.id, { onDelete: 'restrict' }),
+    // Set exactly when the status's category is done (I22).
+    completedAt: timestamp('completed_at', { withTimezone: true }),
     // The issue's level is its type's level.
     typeId: uuid('type_id').notNull().references(() => issueType.id, { onDelete: 'restrict' }),
     // The parent fits the scheme's mode (one level up when strict). Null for top-level or unparented issues.
@@ -70,7 +76,8 @@ export const issue = pgTable(
   },
   (table) => [
     uniqueIndex('issue_project_number_unique_idx').on(table.projectId, table.number),
-    index('issue_status_idx').on(table.status),
+    index('issue_status_idx').on(table.legacyStatus),
+    index('issue_status_id_idx').on(table.statusId),
     index('issue_parent_id_idx').on(table.parentId),
     index('issue_type_id_idx').on(table.typeId),
     uniqueIndex('issue_rank_unique_idx').on(table.rank),

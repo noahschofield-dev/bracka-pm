@@ -1,6 +1,7 @@
 import { index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { user } from './auth-schema.ts'
 import { hierarchyScheme } from './hierarchy-schema.ts'
+import { workflow } from './workflow-schema.ts'
 
 // Every issue belongs to one project. The project key (BRK) and its own issue counter
 // (`next_number`) build the keys people see: BRK-12. Writes run under the hierarchy advisory
@@ -18,6 +19,8 @@ export const project = pgTable(
     schemeId: uuid('scheme_id')
       .notNull()
       .references(() => hierarchyScheme.id, { onDelete: 'restrict' }),
+    // The workflow whose statuses the project's issues use.
+    workflowId: uuid('workflow_id').notNull().references(() => workflow.id, { onDelete: 'restrict' }),
     // One of ISSUE_TYPE_ICONS in shared/hierarchy.ts.
     icon: text('icon').notNull(),
     // Lowercase #rrggbb.
@@ -35,6 +38,7 @@ export const project = pgTable(
   (table) => [
     uniqueIndex('project_key_unique_idx').on(table.key),
     index('project_scheme_id_idx').on(table.schemeId),
+    index('project_workflow_id_idx').on(table.workflowId),
   ],
 )
 

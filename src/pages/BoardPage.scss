@@ -41,4 +41,15 @@
     color: $color-error;
     font-size: 0.8125rem;
   }
+  // The load error of the board itself: the message and "Try again".
+  &__board &__error {
+    display: flex;
+    align-items: center;
+    gap: $space-3;
+
+    p {
+      margin: 0;
+    }
+  }
+
 }

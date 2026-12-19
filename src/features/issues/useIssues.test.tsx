@@ -96,10 +96,10 @@ describe('useIssues', () => {
     vi.mocked(api.listIssues).mockClear()
     vi.mocked(api.listIssues).mockResolvedValue([a, b])
     await act(async () => {
-      await result.current.moveIssueStatus('a', 'done')
+      await result.current.moveIssueStatus('a', 'st-done')
     })
     await waitFor(() => expect(api.listIssues).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(result.current.issues[0].status).toBe('todo'))
+    await waitFor(() => expect(result.current.issues[0].statusId).toBe('st-todo'))
   })
 
   it('E46: moveIssueStatus keeps the server message after the reload finishes', async () => {
@@ -107,9 +107,9 @@ describe('useIssues', () => {
     vi.mocked(api.updateIssue).mockRejectedValue(new ApiError('This project is archived and read-only', 409))
     vi.mocked(api.listIssues).mockResolvedValue([a, b])
     await act(async () => {
-      await result.current.moveIssueStatus('a', 'done')
+      await result.current.moveIssueStatus('a', 'st-done')
     })
-    await waitFor(() => expect(result.current.issues[0].status).toBe('todo'))
+    await waitFor(() => expect(result.current.issues[0].statusId).toBe('st-todo'))
     expect(result.current.error).toContain('This project is archived and read-only')
   })
 
@@ -118,7 +118,7 @@ describe('useIssues', () => {
     vi.mocked(api.updateIssue).mockRejectedValue(new ApiError('This project is archived and read-only', 409))
     vi.mocked(api.listIssues).mockRejectedValue(new Error('reload down'))
     await act(async () => {
-      await result.current.moveIssueStatus('a', 'done')
+      await result.current.moveIssueStatus('a', 'st-done')
     })
     expect(result.current.error).toBe('Could not move the issue: This project is archived and read-only')
   })
@@ -130,9 +130,9 @@ describe('useIssues', () => {
     vi.mocked(api.listIssues)
       .mockReturnValueOnce(new Promise((r) => (resolveFirst = r)))
       .mockResolvedValueOnce([a, b])
-    let pending!: Promise<void>
+    let pending!: Promise<boolean>
     await act(async () => {
-      pending = result.current.moveIssueStatus('a', 'done')
+      pending = result.current.moveIssueStatus('a', 'st-done')
       await Promise.resolve()
     })
     await waitFor(() => expect(api.listIssues).toHaveBeenCalledTimes(2))
@@ -144,17 +144,17 @@ describe('useIssues', () => {
       await pending
     })
     expect(result.current.error).toBeNull()
-    expect(result.current.issues[0].status).toBe('todo')
+    expect(result.current.issues[0].statusId).toBe('st-todo')
   })
 
   it('moveIssueStatus sets the status and PATCHes only the status', async () => {
     const { result } = await loaded()
-    vi.mocked(api.updateIssue).mockResolvedValue({ ...a, status: 'done' })
+    vi.mocked(api.updateIssue).mockResolvedValue({ ...a, statusId: 'st-done', statusCategory: 'done' as const })
     await act(async () => {
-      await result.current.moveIssueStatus('a', 'done')
+      await result.current.moveIssueStatus('a', 'st-done')
     })
-    expect(api.updateIssue).toHaveBeenCalledWith('a', { status: 'done' })
-    expect(result.current.issues[0].status).toBe('done')
+    expect(api.updateIssue).toHaveBeenCalledWith('a', { statusId: 'st-done' })
+    expect(result.current.issues[0].statusId).toBe('st-done')
   })
 
   it('addIssue appends', async () => {
@@ -192,20 +192,20 @@ describe('phase 3 additions', () => {
 
   it('bulkUpdate replaces the returned issues and returns them', async () => {
     const { result } = await loaded()
-    const saved = [{ ...a, status: 'done' as const }, { ...b, status: 'done' as const }]
+    const saved = [{ ...a, statusId: 'st-done', statusCategory: 'done' as const }, { ...b, statusId: 'st-done', statusCategory: 'done' as const }]
     vi.mocked(api.bulkUpdateIssues).mockResolvedValue(saved)
     await act(async () => {
-      expect(await result.current.bulkUpdate({ ids: ['a', 'b'], status: 'done' })).toEqual(saved)
+      expect(await result.current.bulkUpdate({ ids: ['a', 'b'], statusId: 'st-done' })).toEqual(saved)
     })
-    expect(api.bulkUpdateIssues).toHaveBeenCalledWith({ ids: ['a', 'b'], status: 'done' })
-    expect(result.current.issues.map((i) => i.status)).toEqual(['done', 'done'])
+    expect(api.bulkUpdateIssues).toHaveBeenCalledWith({ ids: ['a', 'b'], statusId: 'st-done' })
+    expect(result.current.issues.map((i) => i.statusId)).toEqual(['st-done', 'st-done'])
   })
 
   it('bulkUpdate failure rethrows and leaves the state unchanged', async () => {
     const { result } = await loaded()
     vi.mocked(api.bulkUpdateIssues).mockRejectedValue(new ApiError('x', 400, { field: 'ids' }))
     await act(async () => {
-      await expect(result.current.bulkUpdate({ ids: ['a'], status: 'done' })).rejects.toBeInstanceOf(ApiError)
+      await expect(result.current.bulkUpdate({ ids: ['a'], statusId: 'st-done' })).rejects.toBeInstanceOf(ApiError)
     })
     expect(result.current.issues).toEqual([a, b])
   })

@@ -4,9 +4,13 @@ import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
 import { withTreePaths } from '../test/tree-helpers.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultSectionId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultSectionId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterAll(closeDatabase)
 
 describe('E19: GET /api/issues with 5,000 issues', () => {
@@ -22,7 +26,7 @@ describe('E19: GET /api/issues with 5,000 issues', () => {
     const stories: string[] = []
     const rowFor = (title: string, typeId: string, parentId: string | null) => {
       const id = crypto.randomUUID()
-      rows.push({ id, projectId, number: rows.length + 1, title, typeId, parentId, sectionId: parentId ? null : sectionId, rank: next() })
+      rows.push({ id, projectId, number: rows.length + 1, title, typeId, parentId, sectionId: parentId ? null : sectionId, rank: next(), statusId: statusIds.todo })
       return id
     }
     for (let i = 0; i < 500; i++) epics.push(rowFor(`Epic ${i}`, ids.Epic, null))
@@ -80,13 +84,13 @@ describe('E31: a project that lists 5,000 issues, 2,000 of them below one extra 
     const rows: (typeof issueTable.$inferInsert)[] = []
     const epicId = crypto.randomUUID()
     // BRK: one epic with 2,000 stories below it.
-    rows.push({ id: epicId, projectId: homeId, number: 1, title: 'Big epic', typeId: ids.Epic, sectionId: homeSection, rank: next() })
+    rows.push({ id: epicId, projectId: homeId, number: 1, title: 'Big epic', typeId: ids.Epic, sectionId: homeSection, rank: next(), statusId: statusIds.todo })
     for (let i = 0; i < 2000; i++) {
-      rows.push({ id: crypto.randomUUID(), projectId: homeId, number: i + 2, title: `Story ${i}`, typeId: ids.Story, parentId: epicId, sectionId: null, rank: next() })
+      rows.push({ id: crypto.randomUUID(), projectId: homeId, number: i + 2, title: `Story ${i}`, typeId: ids.Story, parentId: epicId, sectionId: null, rank: next(), statusId: statusIds.todo })
     }
     // OPS: 2,999 own root tasks.
     for (let i = 0; i < 2999; i++) {
-      rows.push({ id: crypto.randomUUID(), projectId: opsId, number: i + 1, title: `Ops ${i}`, typeId: ids.Task, sectionId: opsProject.sections[0].id, rank: next() })
+      rows.push({ id: crypto.randomUUID(), projectId: opsId, number: i + 1, title: `Ops ${i}`, typeId: ids.Task, sectionId: opsProject.sections[0].id, rank: next(), statusId: statusIds.todo })
     }
     const treeRows = withTreePaths(rows)
     for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(treeRows.slice(i, i + 500))

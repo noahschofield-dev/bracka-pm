@@ -1,10 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { archiveProject, byKey, createProject, issueByKey, patchProject } from '../test/project-helpers.ts'
 import { createIssue, hierarchyPath, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterAll(closeDatabase)
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000'
@@ -199,11 +203,11 @@ describe('E23: the list is scoped to the project', () => {
     const ids = await defaultTypeIds()
     const o = await ops(cookie)
     const brkEpic = await createIssue(cookie, { title: 'BRK epic', typeId: ids.Epic })
-    await createIssue(cookie, { title: 'BRK story', parentId: brkEpic.id, status: 'done', labels: ['Shared'] })
+    await createIssue(cookie, { title: 'BRK story', parentId: brkEpic.id, statusId: statusIds.done, labels: ['Shared'] })
     const opsEpic = await createIssue(cookie, { title: 'OPS epic', typeId: ids.Epic, projectId: o.id, labels: ['OnlyOps'] })
     await createIssue(cookie, { title: 'OPS story 1', parentId: opsEpic.id, projectId: o.id })
-    await createIssue(cookie, { title: 'OPS story 2', parentId: opsEpic.id, projectId: o.id, status: 'done' })
-    await createIssue(cookie, { title: 'OPS story 3', parentId: opsEpic.id, projectId: o.id, status: 'done' })
+    await createIssue(cookie, { title: 'OPS story 2', parentId: opsEpic.id, projectId: o.id, statusId: statusIds.done })
+    await createIssue(cookie, { title: 'OPS story 3', parentId: opsEpic.id, projectId: o.id, statusId: statusIds.done })
 
     const brkList = await listIssues(cookie)
     const opsList = await listIssues(cookie, o.id)
@@ -347,14 +351,14 @@ describe('E27: archived projects are read-only', () => {
     expect(move.status).toBe(400)
     expect((await body<ErrBody>(move)).error).toBe(ARCHIVED_OPS)
 
-    const bulk = await api('/api/issues/bulk', { ...send('POST', { ids: [a.id, b.id], status: 'done' }), cookie })
+    const bulk = await api('/api/issues/bulk', { ...send('POST', { ids: [a.id, b.id], statusId: statusIds.done }), cookie })
     expect(bulk.status).toBe(400)
     expect((await body<ErrBody>(bulk)).error).toBe(ARCHIVED_OPS)
 
     const list = await listIssues(cookie, o.id)
-    expect(list.map((i) => [i.title, i.status, i.rank])).toEqual([
-      ['A', 'todo', a.rank],
-      ['B', 'todo', b.rank],
+    expect(list.map((i) => [i.title, i.statusId, i.rank])).toEqual([
+      ['A', statusIds.todo, a.rank],
+      ['B', statusIds.todo, b.rank],
     ])
     expect((await issueByKey(cookie, 'OPS-1')).id).toBe(a.id)
     expect((await api(`/api/issues/${a.id}/children`, { cookie })).status).toBe(200)
@@ -366,10 +370,10 @@ describe('E27: archived projects are read-only', () => {
     const mine = await createIssue(cookie, { title: 'Mine' })
     const theirs = await createIssue(cookie, { title: 'Theirs', projectId: o.id })
     await archiveProject(cookie, o.id)
-    const res = await api('/api/issues/bulk', { ...send('POST', { ids: [mine.id, theirs.id], status: 'done' }), cookie })
+    const res = await api('/api/issues/bulk', { ...send('POST', { ids: [mine.id, theirs.id], statusId: statusIds.done }), cookie })
     expect(res.status).toBe(400)
     expect((await body<ErrBody>(res)).error).toBe(ARCHIVED_OPS)
-    expect((await listIssues(cookie))[0].status).toBe('todo')
+    expect((await listIssues(cookie))[0].statusId).toBe(statusIds.todo)
   })
 
   it('E27: issues in an active project stay editable when another project is archived', async () => {

@@ -6,7 +6,7 @@ import type { Hierarchy } from '../../../shared/hierarchy.ts'
 import type { Issue } from '../../../shared/issue.ts'
 import { computeRollups } from '../../../shared/rollup.ts'
 import { SidePanelSlotContext } from '../../components/Layout/SidePanelSlot'
-import { ada, flexibleScheme, freeScheme, hierarchy, makeIssue, users } from '../../test/fixtures'
+import { ada, flexibleScheme, freeScheme, hierarchy, makeIssue, users, workflow } from '../../test/fixtures'
 import IssueDetailsPanel from './IssueDetailsPanel'
 
 vi.mock('./fields', async () => await import('../../test/fakeFields'))
@@ -20,6 +20,7 @@ function Harness({ issue, issues, h }: { issue: Issue; issues: Issue[]; h: Hiera
         open
         issue={issue}
         issues={issues}
+        workflows={[workflow]}
         hierarchy={h}
         users={users}
         labels={[]}

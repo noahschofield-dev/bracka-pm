@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { IssueStatus } from './issue.ts'
+import type { StatusCategory } from './workflow.ts'
 import { computeRollups } from './rollup.ts'
 
-const i = (id: string, parentId: string | null, status: IssueStatus = 'todo', estimate: number | null = null) => ({
-  id, parentId, status, estimate,
+const i = (id: string, parentId: string | null, statusCategory: StatusCategory = 'todo', estimate: number | null = null) => ({
+  id, parentId, statusCategory, estimate,
 })
 
 describe('E30: computeRollups', () => {

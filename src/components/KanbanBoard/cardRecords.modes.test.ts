@@ -1,10 +1,10 @@
 // E33, E34 and E40: depth labels on board cards.
 import { describe, expect, it } from 'vitest'
 import type { Hierarchy } from '../../../shared/hierarchy.ts'
-import { flexibleScheme, freeScheme, makeIssue, project, scheme } from '../../test/fixtures'
+import { flexibleScheme, freeScheme, makeIssue, project, scheme, workflow } from '../../test/fixtures'
 import { buildCardRecords } from './cardRecords'
 
-const IN_BRK = { projectId: project.id, sections: project.sections }
+const IN_BRK = { projectId: project.id, sections: project.sections, workflow, workflows: [workflow] }
 const TODAY = '2026-12-18'
 const labelled: Hierarchy = { ...freeScheme, depthLabels: ['Plan', 'Review'] }
 

@@ -29,6 +29,8 @@ export interface Project {
   description: string | null
   /** The hierarchy scheme whose levels and types this project's issues use. */
   schemeId: string
+  /** The workflow whose statuses this project's issues use. */
+  workflowId: string
   icon: IssueTypeIconName
   color: string
   /** When the project was archived (it is read-only then), or null while it is active. */
@@ -49,6 +51,8 @@ export interface NewProject {
   color?: string
   /** The hierarchy scheme to use. Defaults to the default scheme. */
   schemeId?: string
+  /** The workflow to use. Defaults to the default workflow. */
+  workflowId?: string
 }
 
 export interface ProjectUpdate {

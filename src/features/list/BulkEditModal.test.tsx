@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../lib/api'
-import { ada, makeIssue, users } from '../../test/fixtures'
+import { ada, makeIssue, users, workflow } from '../../test/fixtures'
 import BulkEditModal from './BulkEditModal'
 
 vi.mock('../issues/fields', async () => await import('../../test/fakeFields'))
@@ -15,7 +15,7 @@ function setup(props: Partial<React.ComponentProps<typeof BulkEditModal>> = {}) 
   const onApply = vi.fn(async () => {})
   const onClose = vi.fn()
   render(
-    <BulkEditModal open ids={['a', 'b']} issues={[a, b]} users={users} labels={['Back', 'Front']} onClose={onClose} onApply={onApply} {...props} />,
+    <BulkEditModal open ids={['a', 'b']} issues={[a, b]} workflows={[workflow]} users={users} labels={['Back', 'Front']} onClose={onClose} onApply={onApply} {...props} />,
   )
   return { onApply, onClose }
 }
@@ -47,7 +47,7 @@ describe('BulkEditModal', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Change status' }))
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'Done')
     await userEvent.click(apply())
-    expect(onApply).toHaveBeenCalledWith({ ids: ['a', 'b'], status: 'done' })
+    expect(onApply).toHaveBeenCalledWith({ ids: ['a', 'b'], statusId: 'st-done' })
   })
 
   it('E71: ticking Change assignee and leaving it empty sends assigneeId null', async () => {

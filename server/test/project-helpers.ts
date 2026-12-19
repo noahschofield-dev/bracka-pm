@@ -58,6 +58,10 @@ export const deleteSection = (cookie: string, projectId: string, sectionId: stri
     cookie,
   })
 
+/** POST /api/projects/:id/workflow: switches the project to another workflow. */
+export const switchWorkflow = (cookie: string, projectId: string, payload: unknown) =>
+  api(`/api/projects/${projectId}/workflow`, { ...send('POST', payload), cookie })
+
 /** POST /api/projects/:id/scheme: switches the project to another hierarchy scheme. */
 export const switchScheme = (cookie: string, projectId: string, payload: unknown) =>
   api(`/api/projects/${projectId}/scheme`, { ...send('POST', payload), cookie })

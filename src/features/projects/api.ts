@@ -1,5 +1,6 @@
 import type { TypeMap, TypeUsage } from '../../../shared/hierarchy.ts'
 import type { NewProject, Project, ProjectUpdate } from '../../../shared/project.ts'
+import type { StatusMap, StatusUsage } from '../../../shared/workflow.ts'
 import { apiRequest } from '../../lib/api'
 
 /** Every project, archived ones included. */
@@ -68,6 +69,21 @@ export async function getTypeUsage(projectId: string): Promise<TypeUsage[]> {
 export async function switchScheme(projectId: string, input: { schemeId: string; typeMap?: TypeMap }): Promise<Project> {
   return (
     await apiRequest<{ project: Project }>(`/api/projects/${projectId}/scheme`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  ).project
+}
+
+/** The statuses the project's own issues use, with counts (extra items from other projects aren't counted). */
+export async function getStatusUsage(projectId: string): Promise<StatusUsage[]> {
+  return (await apiRequest<{ statuses: StatusUsage[] }>(`/api/projects/${projectId}/status-usage`)).statuses
+}
+
+/** Switches the project to another workflow, mapping the statuses in use. Returns the project. */
+export async function switchWorkflow(projectId: string, input: { workflowId: string; statusMap?: StatusMap }): Promise<Project> {
+  return (
+    await apiRequest<{ project: Project }>(`/api/projects/${projectId}/workflow`, {
       method: 'POST',
       body: JSON.stringify(input),
     })

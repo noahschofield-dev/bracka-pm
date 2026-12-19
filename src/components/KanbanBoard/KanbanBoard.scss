@@ -11,6 +11,15 @@
     font-family: $font-family-base;
     color: $color-text;
 
+    // Columns are at least 14rem wide. The board scrolls sideways when they don't fit, with the header
+    // and the columns the same width. --board-columns is set by KanbanBoard.tsx.
+    overflow-x: auto;
+
+    .e-kanban-header,
+    .e-kanban-content {
+      min-width: calc(var(--board-columns, 3) * 14rem);
+    }
+
     // ---- Column headers
     .e-kanban-header,
     .e-kanban-header .e-header-table,
@@ -22,6 +31,19 @@
     .e-kanban-table {
       border-collapse: separate;
       border-spacing: $space-3 0;
+    }
+
+    // The theme gives header cells a fixed height, nowrap and hidden overflow, which cuts off a long status
+    // name and the count after it. Let the name wrap and the cell grow (the cells of a row share its height).
+    .e-kanban-header .e-header-cells {
+      height: auto;
+      overflow: visible;
+      white-space: normal;
+    }
+
+    .e-kanban-header .e-header-cells .e-header-wrap .e-header-title {
+      overflow: visible;
+      white-space: normal;
     }
 
     .e-header-cells {
@@ -146,12 +168,15 @@ body > .e-card.e-cloned-card,
   gap: $space-2;
 
   &__title {
+    min-width: 0;
     font-size: 0.8125rem;
     font-weight: 600;
     color: $color-ink;
+    overflow-wrap: anywhere;
   }
 
   &__count {
+    flex: none;
     min-width: 1.25rem;
     padding: 0 $space-2;
     border-radius: 999px;
@@ -172,6 +197,7 @@ body > .e-card.e-cloned-card,
   line-height: 1.4;
 
   &__title {
+    min-width: 0;
     font-size: 0.8125rem;
     font-weight: 500;
     color: $color-ink;
@@ -185,7 +211,8 @@ body > .e-card.e-cloned-card,
     letter-spacing: 0.02rem;
   }
 
-  &__depth {
+  &__depth,
+  &__status {
     color: $color-text-muted;
     font-size: 0.6875rem;
     overflow-wrap: anywhere;
