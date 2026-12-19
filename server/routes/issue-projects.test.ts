@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { archiveProject, byKey, createProject, issueByKey, patchProject } from '../test/project-helpers.ts'
-import { createIssue, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, hierarchyPath, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
 afterAll(closeDatabase)
@@ -390,7 +390,7 @@ describe('E28: conflicts across projects show each issue\'s own key', () => {
     await createIssue(cookie, { title: 'Filler 2', projectId: o.id })
     await createIssue(cookie, { title: 'Bug in OPS', typeId: ids.Bug, projectId: o.id })
     await createIssue(cookie, { title: 'Bug in BRK', typeId: ids.Bug })
-    const res = await api(`/api/hierarchy/types/${ids.Bug}`, { ...send('DELETE'), cookie })
+    const res = await api(`${await hierarchyPath()}/types/${ids.Bug}`, { ...send('DELETE'), cookie })
     expect(res.status).toBe(400)
     const b = await body<ErrBody>(res)
     expect(b.conflicts?.count).toBe(2)

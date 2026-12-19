@@ -2,9 +2,14 @@ import { useMemo, useRef, useState, type FormEvent } from 'react'
 import PageButton from '../../components/Buttons/PageButton'
 import FormField from '../../components/FormField/FormField'
 import Modal from '../../components/Modal/Modal'
+import type { HierarchyScheme, TypeMap, TypeUsage } from '../../../shared/hierarchy.ts'
 import type { Issue, MoveToProjectBody } from '../../../shared/issue.ts'
 import type { Project } from '../../../shared/project.ts'
+import { ApiError } from '../../lib/api'
+import ConflictAlert from '../hierarchy/ConflictAlert'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
+import { schemeById, schemeOfType, suggestTypeMap } from '../hierarchy/schemes'
+import TypeMappingFields from '../hierarchy/TypeMappingFields'
 import { OptionSelect } from './fields'
 import './MoveToProjectModal.scss'
 
@@ -14,6 +19,8 @@ interface MoveToProjectModalProps {
   /** The issues of the issue's project, to count its descendants and name its parent. */
   issues: Issue[]
   projects: Project[]
+  /** Every hierarchy scheme, or null when they couldn't be loaded. */
+  schemes: HierarchyScheme[] | null
   onClose: () => void
   /** Rejects with the server's error, which is shown under Project. */
   onMove: (body: MoveToProjectBody) => Promise<void>
@@ -21,8 +28,8 @@ interface MoveToProjectModalProps {
 
 const FORM_ID = 'move-to-project-form'
 
-/** Every descendant of `rootId` (any depth). Safe against cycles in bad data. */
-function descendantCount(issues: Issue[], rootId: string): number {
+/** The ids of `rootId` and every descendant (any depth). Safe against cycles in bad data. */
+function subtreeIds(issues: Issue[], rootId: string): Set<string> {
   const children = new Map<string, string[]>()
   for (const i of issues) {
     if (i.parentId) children.set(i.parentId, [...(children.get(i.parentId) ?? []), i.id])
@@ -37,16 +44,40 @@ function descendantCount(issues: Issue[], rootId: string): number {
       }
     }
   }
-  return seen.size - 1
+  return seen
+}
+
+/** The types of the given issues, with counts, ordered by level and then position in their scheme. */
+function typesBeingMoved(issues: Issue[], ids: Set<string>, scheme: HierarchyScheme): TypeUsage[] {
+  const counts = new Map<string, number>()
+  for (const i of issues) if (ids.has(i.id)) counts.set(i.typeId, (counts.get(i.typeId) ?? 0) + 1)
+  const usage: TypeUsage[] = []
+  for (const level of scheme.levels) {
+    for (const type of level.types) {
+      const count = counts.get(type.id)
+      if (count) usage.push({ typeId: type.id, name: type.name, count })
+    }
+  }
+  return usage
 }
 
 /** "Move to another project…": the issue and all its descendants get new keys in the chosen project. */
-export default function MoveToProjectModal({ open, issue, issues, projects, onClose, onMove }: MoveToProjectModalProps) {
+export default function MoveToProjectModal({
+  open,
+  issue,
+  issues,
+  projects,
+  schemes,
+  onClose,
+  onMove,
+}: MoveToProjectModalProps) {
   const targets = useMemo(
     () => projects.filter((p) => p.archivedAt === null && p.id !== issue?.projectId),
     [projects, issue?.projectId],
   )
   const [projectId, setProjectId] = useState<string>(targets[0]?.id ?? '')
+  const [typeMap, setTypeMap] = useState<TypeMap>({})
+  const [conflict, setConflict] = useState<{ message: string; conflicts: NonNullable<ApiError['conflicts']> } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
@@ -56,16 +87,44 @@ export default function MoveToProjectModal({ open, issue, issues, projects, onCl
     setWasOpen(open)
     if (open) {
       setProjectId(targets[0]?.id ?? '')
+      setTypeMap({})
+      setConflict(null)
       setError(null)
       setSaving(false)
     }
   }
 
-  const descendants = useMemo(() => (issue ? descendantCount(issues, issue.id) : 0), [issue, issues])
+  const moved = useMemo(() => (issue ? subtreeIds(issues, issue.id) : new Set<string>()), [issue, issues])
+  const descendants = Math.max(moved.size - 1, 0)
   const parent = issue?.parentId ? issues.find((i) => i.id === issue.parentId) : undefined
   const code = issue?.key ?? ''
   const hasParent = issue?.parentId != null
   const selected = targets.some((p) => p.id === projectId) ? projectId : (targets[0]?.id ?? '')
+
+  // Another hierarchy scheme in the target: every type being moved must be mapped to a type there.
+  const home = projects.find((p) => p.id === issue?.projectId)
+  const target = targets.find((p) => p.id === selected)
+  const otherScheme = !!home && !!target && home.schemeId !== target.schemeId
+  const sourceScheme = issue ? schemeOfType(schemes, issue.typeId) : null
+  const targetScheme = schemeById(schemes, target?.schemeId)
+  const usage = useMemo(
+    () => (sourceScheme ? typesBeingMoved(issues, moved, sourceScheme) : []),
+    [issues, moved, sourceScheme],
+  )
+  const schemesMissing = otherScheme && (!sourceScheme || !targetScheme)
+  // Same-named types are preselected for whichever project is shown, including the one the dialog opens on.
+  // Choices the user made win over the suggestion.
+  const mapping = useMemo(
+    () => ({ ...(otherScheme && targetScheme ? suggestTypeMap(usage, targetScheme) : {}), ...typeMap }),
+    [otherScheme, targetScheme, usage, typeMap],
+  )
+  const mappingComplete = !otherScheme || (!!targetScheme && usage.every((type) => mapping[type.typeId]))
+
+  function chooseProject(id: string) {
+    setProjectId(id)
+    setConflict(null)
+    setTypeMap({})
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -73,10 +132,16 @@ export default function MoveToProjectModal({ open, issue, issues, projects, onCl
     savingRef.current = true
     setSaving(true)
     setError(null)
+    setConflict(null)
     try {
-      await onMove({ projectId: selected, ...(hasParent ? { detach: true } : {}) })
+      await onMove({
+        projectId: selected,
+        ...(hasParent ? { detach: true } : {}),
+        ...(otherScheme ? { typeMap: Object.fromEntries(usage.map((type) => [type.typeId, mapping[type.typeId]])) } : {}),
+      })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not move the issue')
+      if (err instanceof ApiError && err.conflicts) setConflict({ message: err.message, conflicts: err.conflicts })
+      else setError(err instanceof Error ? err.message : 'Could not move the issue')
     } finally {
       savingRef.current = false
       setSaving(false)
@@ -106,7 +171,7 @@ export default function MoveToProjectModal({ open, issue, issues, projects, onCl
             title={saving ? 'Moving…' : 'Move'}
             type="submit"
             form={FORM_ID}
-            disabled={saving || selected === ''}
+            disabled={saving || selected === '' || schemesMissing || !mappingComplete}
           />
         </>
       }
@@ -123,8 +188,20 @@ export default function MoveToProjectModal({ open, issue, issues, projects, onCl
               </p>
             )}
             <FormField label="Project" htmlFor="move-to-project-select" error={error}>
-              <OptionSelect id="move-to-project-select" options={options} value={selected} onChange={setProjectId} />
+              <OptionSelect id="move-to-project-select" options={options} value={selected} onChange={chooseProject} />
             </FormField>
+            {schemesMissing && <p className="move-to-project__hint move-to-project__hint--warning">Issue types couldn&apos;t be loaded.</p>}
+            {otherScheme && targetScheme && !schemesMissing && (
+              <>
+                <p className="move-to-project__hint">
+                  {target?.name} uses another hierarchy, {targetScheme.name}. Choose a type for each type being moved.
+                </p>
+                <TypeMappingFields used={usage} target={targetScheme} value={mapping} onChange={setTypeMap} disabled={saving} />
+              </>
+            )}
+            {conflict && (
+              <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} onDismiss={() => setConflict(null)} />
+            )}
           </>
         )}
       </form>

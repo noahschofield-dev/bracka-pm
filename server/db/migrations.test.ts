@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Client } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { isValidRank } from '../../shared/rank.ts'
-import { DEFAULT_HIERARCHY } from '../hierarchy/defaults.ts'
+import { DEFAULT_HIERARCHY, DEFAULT_SCHEME_NAME } from '../hierarchy/defaults.ts'
 import { DEFAULT_PROJECT } from '../projects/defaults.ts'
 import { assertTestDatabaseName, databaseName, resolveTestEnv } from '../test/test-database.ts'
 
@@ -386,7 +386,7 @@ describe('migrations 0010 to 0012 (sections and multi-homing)', () => {
 
   it('E3: the database refuses a root item without a section, a child with one, a section in use being deleted, and the same item added to a project twice', async () => {
     const c = await reset()
-    await applyRange(c, 0, journal.entries.length)
+    await applyRange(c, 0, 13) // stops before 0013: later migrations need every project to have a scheme
     const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
     const sectionId = (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [brk])).rows[0].id as string
     const ops = (
@@ -419,5 +419,115 @@ describe('migrations 0010 to 0012 (sections and multi-homing)', () => {
     await expect(
       c.query(`INSERT INTO issue_project (issue_id, project_id, section_id, rank) VALUES ($1,$2,$3,'b0')`, [other, ops, opsSection]),
     ).rejects.toThrow(/issue_project_rank_unique_idx/)
+  }, 60_000)
+})
+
+describe('migrations 0013 to 0015 (hierarchy schemes)', () => {
+  const tags = journal.entries.map((e) => e.tag)
+  // Rows as JSON without the new column, so "nothing else changed" is one comparison.
+  const snapshot = async (c: Client, table: string, order: string) =>
+    (await c.query(`SELECT to_jsonb(t) - 'scheme_id' AS row FROM "${table}" t ORDER BY ${order}`)).rows.map((r) => r.row)
+
+  it('the journal lists 0013 (generated), 0014_seed_hierarchy_scheme and 0015 (generated) in order', () => {
+    expect(tags.length).toBeGreaterThanOrEqual(16)
+    expect(tags[13]).toMatch(/^0013_/)
+    expect(tags[14]).toBe('0014_seed_hierarchy_scheme')
+    expect(tags[15]).toMatch(/^0015_/)
+  })
+
+  it('E1: customized levels and types, two projects (one archived) and linked issues -> one default strict scheme; every level and project points to it; nothing else changes', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 13)
+    // Customize: rename a level, add a level and two types, change a default.
+    await c.query(`UPDATE hierarchy_level SET name = 'Initiative' WHERE name = 'Epic'`)
+    const lvl = (
+      await c.query(`INSERT INTO hierarchy_level (name, position) VALUES ('Check', 3) RETURNING id`)
+    ).rows[0].id as string
+    await c.query(`INSERT INTO issue_type (level_id, name, icon, color, position, is_default) VALUES ($1,'Chore','flag','#112233',0,false)`, [lvl])
+    await c.query(`UPDATE issue_type SET color = '#abcdef' WHERE name = 'Bug'`)
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const ops = (
+      await c.query(`INSERT INTO project (name, key, icon, color, archived_at) VALUES ('Operations','OPS','folder','#4f46e5', now()) RETURNING id`)
+    ).rows[0].id as string
+    const sectionOf = async (p: string) => (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [p])).rows[0]?.id as string | undefined
+    const opsSection = (
+      await c.query(`INSERT INTO project_section (project_id, name, position) VALUES ($1,'Main',0) RETURNING id`, [ops])
+    ).rows[0].id as string
+    const type = async (name: string) => (await c.query(`SELECT id FROM issue_type WHERE name = $1`, [name])).rows[0].id as string
+    const insert = async (project: string, number: number, title: string, typeName: string, rank: string, parent: string | null, section: string | null) =>
+      (
+        await c.query(
+          `INSERT INTO issue (project_id, number, title, type_id, rank, parent_id, section_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'2025-01-01T10:00:00Z','2025-01-02T10:00:00Z') RETURNING id`,
+          [project, number, title, await type(typeName), rank, parent, section],
+        )
+      ).rows[0].id as string
+    const e = await insert(brk, 1, 'Epic', 'Epic', 'a0', null, (await sectionOf(brk))!)
+    const s = await insert(brk, 2, 'Story', 'Story', 'a1', e, null)
+    await insert(brk, 3, 'Sub', 'Sub-task', 'a2', s, null)
+    await insert(ops, 1, 'Ops task', 'Task', 'a3', null, opsSection)
+
+    const tables: [string, string][] = [
+      ['hierarchy_level', 'id'],
+      ['issue_type', 'id'],
+      ['project', 'key'],
+      ['issue', 'title'],
+      ['project_section', 'id'],
+    ]
+    const before: Record<string, unknown[]> = {}
+    for (const [table, order] of tables) before[table] = await snapshot(c, table, order)
+
+    await applyRange(c, 13, journal.entries.length)
+
+    for (const [table, order] of tables) expect(await snapshot(c, table, order), table).toEqual(before[table])
+    const schemes = (await c.query(`SELECT id, name, mode, max_depth, depth_labels, is_default FROM hierarchy_scheme`)).rows
+    expect(schemes).toEqual([
+      { id: schemes[0].id, name: 'Default (Jira-style)', mode: 'strict', max_depth: null, depth_labels: [], is_default: true },
+    ])
+    expect((await c.query(`SELECT count(*)::int AS n FROM hierarchy_level WHERE scheme_id = $1`, [schemes[0].id])).rows[0].n).toBe(4)
+    expect((await c.query(`SELECT count(*)::int AS n FROM hierarchy_level WHERE scheme_id IS NULL`)).rows[0].n).toBe(0)
+    expect((await c.query(`SELECT count(*)::int AS n FROM project WHERE scheme_id = $1`, [schemes[0].id])).rows[0].n).toBe(2)
+    expect((await c.query(`SELECT count(*)::int AS n FROM project WHERE archived_at IS NOT NULL`)).rows[0].n).toBe(1)
+  }, 60_000)
+
+  it('E2: no issues -> same result; the seeded scheme and hierarchy match DEFAULT_SCHEME_NAME and DEFAULT_HIERARCHY', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    const schemes = (await c.query(`SELECT id, name, mode, is_default FROM hierarchy_scheme`)).rows
+    expect(schemes).toEqual([{ id: schemes[0].id, name: DEFAULT_SCHEME_NAME, mode: 'strict', is_default: true }])
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue`)).rows[0].n).toBe(0)
+    const levels = (await c.query(`SELECT id, name, position FROM hierarchy_level WHERE scheme_id = $1 ORDER BY position`, [schemes[0].id])).rows
+    const types = (await c.query(`SELECT level_id, name, icon, color, is_default FROM issue_type ORDER BY position`)).rows
+    expect(
+      levels.map((l) => ({
+        name: l.name,
+        types: types
+          .filter((t) => t.level_id === l.id)
+          .map((t) => ({ name: t.name, icon: t.icon, color: t.color, isDefault: t.is_default })),
+      })),
+    ).toEqual(DEFAULT_HIERARCHY.map((l) => ({ name: l.name, types: l.types.map((t) => ({ ...t })) })))
+    const projects = (await c.query(`SELECT key, scheme_id FROM project`)).rows
+    expect(projects).toEqual([{ key: DEFAULT_PROJECT.key, scheme_id: schemes[0].id }])
+  }, 60_000)
+
+  it('E3: the database refuses a level or project without a scheme, deleting a used scheme, and a max_depth of 0 or 51', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    const scheme = (await c.query(`SELECT id FROM hierarchy_scheme WHERE is_default`)).rows[0].id as string
+    await expect(c.query(`INSERT INTO hierarchy_level (name, position) VALUES ('Orphan', 9)`)).rejects.toThrow(/scheme_id/)
+    await expect(c.query(`INSERT INTO project (name, key, icon, color) VALUES ('No scheme','NOS','folder','#4f46e5')`)).rejects.toThrow(/scheme_id/)
+    // A scheme a project uses can't be deleted; an unused one can, and takes its levels with it.
+    await expect(c.query(`DELETE FROM hierarchy_scheme WHERE id = $1`, [scheme])).rejects.toThrow(/foreign key/)
+    const spare = (await c.query(`INSERT INTO hierarchy_scheme (name) VALUES ('Spare') RETURNING id`)).rows[0].id as string
+    await c.query(`INSERT INTO hierarchy_level (scheme_id, name, position) VALUES ($1,'Only',0)`, [spare])
+    await c.query(`DELETE FROM hierarchy_scheme WHERE id = $1`, [spare])
+    expect((await c.query(`SELECT count(*)::int AS n FROM hierarchy_level WHERE name = 'Only'`)).rows[0].n).toBe(0)
+    // max_depth is null or 1 to 50.
+    for (const bad of [0, 51, -1]) {
+      await expect(c.query(`INSERT INTO hierarchy_scheme (name, max_depth) VALUES ('Deep', $1)`, [bad])).rejects.toThrow(/hierarchy_scheme_max_depth_chk/)
+    }
+    for (const good of [null, 1, 50]) {
+      expect((await c.query(`INSERT INTO hierarchy_scheme (name, max_depth) VALUES ('D' || coalesce($1::int::text, 'null'), $1::int)`, [good])).rowCount).toBe(1)
+    }
+    await expect(c.query(`INSERT INTO hierarchy_scheme (name, mode) VALUES ('Odd', 'wild')`)).rejects.toThrow(/hierarchy_mode/)
   }, 60_000)
 })

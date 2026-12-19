@@ -16,6 +16,8 @@ import './IssueTypeModal.scss'
 interface IssueTypeModalProps {
   open: boolean
   onClose: () => void
+  /** The scheme the type belongs to. */
+  schemeId: string
   hierarchy: Hierarchy
   /** Add a type to this level, or edit an existing type. */
   mode: { kind: 'add'; levelId: string } | { kind: 'edit'; type: IssueType }
@@ -27,7 +29,15 @@ interface IssueTypeModalProps {
 const FORM_ID = 'issue-type-form'
 
 /** Dialog to add or edit an issue type. Remount it (change its `key`) to reset the form. */
-export default function IssueTypeModal({ open, onClose, hierarchy, mode, onSaved, onRefused }: IssueTypeModalProps) {
+export default function IssueTypeModal({
+  open,
+  onClose,
+  schemeId,
+  hierarchy,
+  mode,
+  onSaved,
+  onRefused,
+}: IssueTypeModalProps) {
   const original = mode.kind === 'edit' ? mode.type : null
   const nameRef = useRef<HTMLInputElement>(null)
   const submitting = useRef(false)
@@ -51,7 +61,7 @@ export default function IssueTypeModal({ open, onClose, hierarchy, mode, onSaved
     try {
       if (original) {
         // Send only what changed.
-        const changes: Parameters<typeof updateType>[1] = {}
+        const changes: Parameters<typeof updateType>[2] = {}
         if (name !== original.name) changes.name = name
         if (icon !== original.icon) changes.icon = icon
         if (color !== original.color) changes.color = color
@@ -60,9 +70,9 @@ export default function IssueTypeModal({ open, onClose, hierarchy, mode, onSaved
           onClose()
           return
         }
-        onSaved(await updateType(original.id, changes))
+        onSaved(await updateType(schemeId, original.id, changes))
       } else {
-        onSaved(await createType({ levelId, name, icon, color }))
+        onSaved(await createType(schemeId, { levelId, name, icon, color }))
       }
     } catch (err) {
       if (err instanceof ApiError && err.conflicts && onRefused) {

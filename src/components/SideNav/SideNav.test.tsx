@@ -31,7 +31,7 @@ describe('sideNavItems', () => {
       ['BOARD', '/p/OPS/board'],
       ['LIST', '/p/OPS/list'],
       ['PROJECTS', '/projects'],
-      ['HIERARCHY', '/settings/issue-hierarchy'],
+      ['HIERARCHY', '/settings/hierarchy-schemes'],
     ])
   })
 

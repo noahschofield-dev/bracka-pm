@@ -5,7 +5,7 @@ import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDataba
 import { eq } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
-import { createIssue, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, getHierarchy, hierarchyPath, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
 afterAll(closeDatabase)
@@ -261,11 +261,11 @@ describe('E42: a 6-level hierarchy', () => {
   it('E42: chain of 6, ancestors, roll-up, wrong-level move', async () => {
     const { cookie } = await signUp()
     const mk = async (name: string, position: number) => {
-      const res = await api('/api/hierarchy/levels', { ...send('POST', { name, position }), cookie })
+      const res = await api(`${await hierarchyPath()}/levels`, { ...send('POST', { name, position }), cookie })
       expect(res.status).toBe(201)
       const h = (await body<{ hierarchy: Hierarchy }>(res)).hierarchy
       const level = h.levels.find((l) => l.name === name)!
-      const t = await api('/api/hierarchy/types', {
+      const t = await api(`${await hierarchyPath()}/types`, {
         ...send('POST', { levelId: level.id, name: `${name} type`, icon: 'flag', color: '#2563eb' }),
         cookie,
       })
@@ -275,7 +275,7 @@ describe('E42: a 6-level hierarchy', () => {
     await mk('Task-group', 4)
     await mk('Check', 5)
 
-    const h = (await body<{ hierarchy: Hierarchy }>(await api('/api/hierarchy', { cookie }))).hierarchy
+    const h = await getHierarchy(cookie)
     expect(h.levels.map((l) => l.name)).toEqual(['Theme', 'Epic', 'Standard', 'Sub-task', 'Task-group', 'Check'])
 
     const chain: Issue[] = []

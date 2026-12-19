@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROJECT_KEY_MESSAGE } from '../../../shared/project.ts'
 import { ApiError } from '../../lib/api'
-import { otherProject, project } from '../../test/fixtures'
+import { otherProject, project, scheme } from '../../test/fixtures'
 import * as api from './api'
 import ProjectModal from './ProjectModal'
 
@@ -12,7 +12,7 @@ vi.mock('./api')
 beforeEach(() => vi.resetAllMocks())
 
 function renderAdd(onSaved = vi.fn(), onClose = vi.fn()) {
-  render(<ProjectModal open mode={{ kind: 'add' }} onClose={onClose} onSaved={onSaved} />)
+  render(<ProjectModal schemes={[scheme]} open mode={{ kind: 'add' }} onClose={onClose} onSaved={onSaved} />)
   return { onSaved, onClose }
 }
 
@@ -45,6 +45,7 @@ describe('ProjectModal: create', () => {
       key: 'OPS',
       icon: 'folder',
       color: '#4f46e5',
+      schemeId: 'sch-1',
       description: 'Run things',
     })
   })
@@ -113,7 +114,7 @@ describe('ProjectModal: create', () => {
 
 describe('ProjectModal: edit', () => {
   const edit = (onSaved = vi.fn(), onClose = vi.fn()) => {
-    render(<ProjectModal open mode={{ kind: 'edit', project }} onClose={onClose} onSaved={onSaved} />)
+    render(<ProjectModal schemes={[scheme]} open mode={{ kind: 'edit', project }} onClose={onClose} onSaved={onSaved} />)
     return { onSaved, onClose }
   }
 
@@ -158,7 +159,7 @@ describe('ProjectModal: edit', () => {
   it('sends null when the description is cleared', async () => {
     const user = userEvent.setup()
     render(
-      <ProjectModal
+      <ProjectModal schemes={[scheme]}
         open
         mode={{ kind: 'edit', project: { ...project, description: 'Old text' } }}
         onClose={() => {}}

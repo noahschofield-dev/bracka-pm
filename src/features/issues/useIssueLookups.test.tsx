@@ -1,6 +1,6 @@
 import { renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ada, bob, hierarchy } from '../../test/fixtures'
+import { ada, bob, scheme } from '../../test/fixtures'
 import * as hierarchyApi from '../hierarchy/api'
 import * as usersApi from '../users/api'
 import * as api from './api'
@@ -30,12 +30,12 @@ describe('mergeLabels', () => {
 })
 
 describe('useIssueLookups', () => {
-  it('loads hierarchy, users and labels, and addLabels merges', async () => {
-    vi.mocked(hierarchyApi.getHierarchy).mockResolvedValue(hierarchy)
+  it('loads schemes, users and labels, and addLabels merges', async () => {
+    vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
     vi.mocked(usersApi.listUsers).mockResolvedValue([ada, bob])
     vi.mocked(api.listLabels).mockResolvedValue(['b', 'a'])
     const { result } = renderHook(() => useIssueLookups())
-    await waitFor(() => expect(result.current.hierarchy).toEqual(hierarchy))
+    await waitFor(() => expect(result.current.schemes).toEqual([scheme]))
     expect(result.current.users).toEqual([ada, bob])
     expect(result.current.labels).toEqual(['b', 'a'])
     expect(result.current.currentUser).toEqual(ada)
@@ -44,7 +44,7 @@ describe('useIssueLookups', () => {
   })
 
   it('currentUser comes from the session when the user is not in users', async () => {
-    vi.mocked(hierarchyApi.getHierarchy).mockResolvedValue(hierarchy)
+    vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
     vi.mocked(usersApi.listUsers).mockResolvedValue([bob])
     vi.mocked(api.listLabels).mockResolvedValue([])
     const { result } = renderHook(() => useIssueLookups())
@@ -54,22 +54,22 @@ describe('useIssueLookups', () => {
 
   it('currentUser is null with no session', async () => {
     session.current = null
-    vi.mocked(hierarchyApi.getHierarchy).mockResolvedValue(hierarchy)
+    vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
     vi.mocked(usersApi.listUsers).mockResolvedValue([])
     vi.mocked(api.listLabels).mockResolvedValue([])
     const { result } = renderHook(() => useIssueLookups())
-    await waitFor(() => expect(result.current.hierarchy).not.toBeNull())
+    await waitFor(() => expect(result.current.schemes).not.toBeNull())
     expect(result.current.currentUser).toBeNull()
   })
 
   it('a failure of one lookup does not block the others, and has its own error message', async () => {
-    vi.mocked(hierarchyApi.getHierarchy).mockRejectedValue(new Error('no hierarchy'))
+    vi.mocked(hierarchyApi.listSchemes).mockRejectedValue(new Error('no hierarchy'))
     vi.mocked(usersApi.listUsers).mockRejectedValue('weird')
     vi.mocked(api.listLabels).mockResolvedValue(['x'])
     const { result } = renderHook(() => useIssueLookups())
     await waitFor(() => expect(result.current.hierarchyError).toBe('no hierarchy'))
     expect(result.current.usersError).toBe('Unknown error')
-    expect(result.current.hierarchy).toBeNull()
+    expect(result.current.schemes).toBeNull()
     expect(result.current.users).toBeNull()
     expect(result.current.labels).toEqual(['x'])
   })

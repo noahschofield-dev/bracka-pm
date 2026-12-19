@@ -14,14 +14,17 @@ export const UNKNOWN_SECTION_KEY = 'unknown'
 /** Turns issues into the records the Kanban board and its card template work with. */
 export function buildCardRecords(
   issues: Issue[],
-  hierarchy: Hierarchy | null,
+  /** The hierarchies of every scheme the issues use. Null when they couldn't be loaded (cards then show no icon). */
+  hierarchies: readonly Hierarchy[] | null,
   users: UserSummary[] | null,
   today: string,
   /** The open project and its sections: each card's section is the one it has in this project. */
   project: { projectId: string; sections: ProjectSection[] },
 ): CardRecord[] {
   const typesById = new Map<string, IssueType>(
-    (hierarchy?.levels ?? []).flatMap((level) => level.types.map((type) => [type.id, type] as const)),
+    (hierarchies ?? []).flatMap((hierarchy) =>
+      hierarchy.levels.flatMap((level) => level.types.map((type) => [type.id, type] as const)),
+    ),
   )
   const keysById = new Map(issues.map((i) => [i.id, i.key]))
   const usersById = new Map((users ?? []).map((u) => [u.id, u]))

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Issue } from '../../../shared/issue.ts'
 import type { Project } from '../../../shared/project.ts'
 import { ApiError } from '../../lib/api'
-import { ada, hierarchy, makeIssue, otherProject, project, users } from '../../test/fixtures'
+import { ada, scheme, makeIssue, otherProject, project, users } from '../../test/fixtures'
 import * as api from './api'
 import CreateIssueModal from './CreateIssueModal'
 
@@ -26,7 +26,7 @@ function setup(props: Partial<React.ComponentProps<typeof CreateIssueModal>> = {
       open
       onClose={onClose}
       onCreated={onCreated}
-      hierarchy={hierarchy}
+      schemes={[scheme]}
       projects={[project, otherProject, third, archived]}
       project={project}
       issues={[epic]}

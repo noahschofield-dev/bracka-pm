@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Issue } from '../../../shared/issue.ts'
 import { ApiError } from '../../lib/api'
-import { ada, bob, hierarchy, makeIssue, project, users } from '../../test/fixtures'
+import { ada, bob, scheme, makeIssue, project, users } from '../../test/fixtures'
 import * as api from './api'
 import CreateIssueModal from './CreateIssueModal'
 
@@ -23,7 +23,7 @@ function setup(props: Partial<React.ComponentProps<typeof CreateIssueModal>> = {
       open
       onClose={onClose}
       onCreated={onCreated}
-      hierarchy={hierarchy}
+      schemes={[scheme]}
       projects={[project]}
       project={project}
       issues={issues}
@@ -362,7 +362,7 @@ describe('CreateIssueModal: discard guard', () => {
 describe('CreateIssueModal: missing data', () => {
   it('E42: no hierarchy shows the notice, omits typeId and disables Parent', async () => {
     const user = userEvent.setup()
-    setup({ hierarchy: null })
+    setup({ schemes: null })
     expect(screen.getByText("Issue types couldn't be loaded. The default type will be used.")).toBeInTheDocument()
     expect(select('Parent')).toBeDisabled()
     await user.type(summary(), 'No types')

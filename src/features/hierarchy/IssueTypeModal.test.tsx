@@ -30,7 +30,7 @@ beforeEach(() => vi.resetAllMocks())
 describe('IssueTypeModal', () => {
   it('E51: the name is required, so an empty form is not submitted', async () => {
     const user = userEvent.setup()
-    render(<IssueTypeModal open mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
+    render(<IssueTypeModal open schemeId="sch-1" mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
     expect(screen.getByLabelText('Name')).toBeRequired()
     await user.click(screen.getByRole('button', { name: 'Add issue type' }))
     expect(api.createType).not.toHaveBeenCalled()
@@ -39,11 +39,11 @@ describe('IssueTypeModal', () => {
   it('E51: a server 400 is shown in the Name field error', async () => {
     const user = userEvent.setup()
     vi.mocked(api.createType).mockRejectedValue(new ApiError('An issue type named "Bug" already exists.', 400, { field: 'name' }))
-    render(<IssueTypeModal open mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
+    render(<IssueTypeModal open schemeId="sch-1" mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
     await user.type(screen.getByLabelText('Name'), 'Bug')
     await user.click(screen.getByRole('button', { name: 'Add issue type' }))
     expect(await screen.findByText('An issue type named "Bug" already exists.')).toBeInTheDocument()
-    expect(api.createType).toHaveBeenCalledWith({
+    expect(api.createType).toHaveBeenCalledWith('sch-1', {
       levelId: 'L0',
       name: 'Bug',
       icon: 'check-square',
@@ -52,7 +52,7 @@ describe('IssueTypeModal', () => {
   })
 
   it('E51: icon and color are fieldsets with legends and every option has a name', () => {
-    render(<IssueTypeModal open mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
+    render(<IssueTypeModal open schemeId="sch-1" mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
     const icons = screen.getByRole('group', { name: 'Icon' })
     const colors = screen.getByRole('group', { name: 'Color' })
     const iconRadios = icons.querySelectorAll('input[type=radio]')
@@ -66,7 +66,7 @@ describe('IssueTypeModal', () => {
 
   it('E51: arrow keys move within the icon group', async () => {
     const user = userEvent.setup()
-    render(<IssueTypeModal open mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
+    render(<IssueTypeModal open schemeId="sch-1" mode={{ kind: 'add', levelId: 'L0' }} hierarchy={hierarchy} onClose={() => {}} onSaved={() => {}} />)
     const first = screen.getByRole('radio', { name: 'Check square' })
     first.focus()
     await user.keyboard('{ArrowRight}')
@@ -78,20 +78,20 @@ describe('IssueTypeModal', () => {
     const user = userEvent.setup()
     const onSaved = vi.fn()
     vi.mocked(api.updateType).mockResolvedValue(hierarchy)
-    render(<IssueTypeModal open mode={{ kind: 'edit', type: bug }} hierarchy={hierarchy} onClose={() => {}} onSaved={onSaved} />)
+    render(<IssueTypeModal open schemeId="sch-1" mode={{ kind: 'edit', type: bug }} hierarchy={hierarchy} onClose={() => {}} onSaved={onSaved} />)
     expect(screen.getByLabelText('Name')).toHaveValue('Bug')
     await user.clear(screen.getByLabelText('Name'))
     await user.type(screen.getByLabelText('Name'), 'Defect')
     await user.click(screen.getByRole('radio', { name: 'Teal' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(hierarchy))
-    expect(api.updateType).toHaveBeenCalledWith('t-bug', { name: 'Defect', color: '#0d9488' })
+    expect(api.updateType).toHaveBeenCalledWith('sch-1', 't-bug', { name: 'Defect', color: '#0d9488' })
   })
 
   it('an edit with no changes sends nothing and closes', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    render(<IssueTypeModal open mode={{ kind: 'edit', type: bug }} hierarchy={hierarchy} onClose={onClose} onSaved={() => {}} />)
+    render(<IssueTypeModal open schemeId="sch-1" mode={{ kind: 'edit', type: bug }} hierarchy={hierarchy} onClose={onClose} onSaved={() => {}} />)
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(api.updateType).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalled()

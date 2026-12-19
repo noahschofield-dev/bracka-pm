@@ -9,7 +9,7 @@ import { app } from '../app.ts'
 import { auth } from '../auth.ts'
 import { db, pool } from '../db/index.ts'
 import { seedDefaultHierarchy } from '../hierarchy/defaults.ts'
-import { issueType, project, projectSection } from '../db/schema.ts'
+import { hierarchyScheme, issueType, project, projectSection } from '../db/schema.ts'
 import { seedDefaultProject } from '../projects/defaults.ts'
 import { assertTestDatabaseName } from './test-database.ts'
 
@@ -23,13 +23,19 @@ export async function resetDatabase(): Promise<void> {
   if (tables.rows.length === 0) return
   const list = tables.rows.map((t) => `"public"."${t.tablename.replace(/"/g, '""')}"`).join(', ')
   await db.execute(sql.raw(`TRUNCATE ${list} RESTART IDENTITY CASCADE`))
-  await seedDefaultHierarchy()
-  await seedDefaultProject()
+  const schemeId = await seedDefaultHierarchy()
+  await seedDefaultProject(schemeId)
 }
 
 /** The id of the seeded default project (key BRK). Call it after resetDatabase(). */
 export async function defaultProjectId(): Promise<string> {
   const [row] = await db.select({ id: project.id }).from(project).where(eq(project.key, 'BRK'))
+  return row.id
+}
+
+/** The id of the default hierarchy scheme. Call it after resetDatabase(). */
+export async function defaultSchemeId(): Promise<string> {
+  const [row] = await db.select({ id: hierarchyScheme.id }).from(hierarchyScheme).where(eq(hierarchyScheme.isDefault, true))
   return row.id
 }
 

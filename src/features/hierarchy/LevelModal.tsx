@@ -9,6 +9,8 @@ import { createLevel, updateLevel } from './api'
 interface LevelModalProps {
   open: boolean
   onClose: () => void
+  /** The scheme the level belongs to. */
+  schemeId: string
   /** Add a level at this position, or rename the level with this id. */
   mode: { kind: 'add'; position: number } | { kind: 'rename'; id: string; name: string }
   onSaved: (hierarchy: Hierarchy) => void
@@ -19,7 +21,7 @@ interface LevelModalProps {
 const FORM_ID = 'level-form'
 
 /** Dialog to add a level or rename one. Remount it (change its `key`) to reset the form. */
-export default function LevelModal({ open, onClose, mode, onSaved, onRefused }: LevelModalProps) {
+export default function LevelModal({ open, onClose, schemeId, mode, onSaved, onRefused }: LevelModalProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(mode.kind === 'rename' ? mode.name : '')
   const [error, setError] = useState<string | null>(null)
@@ -40,8 +42,8 @@ export default function LevelModal({ open, onClose, mode, onSaved, onRefused }: 
     try {
       const hierarchy =
         mode.kind === 'add'
-          ? await createLevel({ name, position: mode.position })
-          : await updateLevel(mode.id, { name })
+          ? await createLevel(schemeId, { name, position: mode.position })
+          : await updateLevel(schemeId, mode.id, { name })
       onSaved(hierarchy)
     } catch (err) {
       if (err instanceof ApiError && err.conflicts && onRefused) {

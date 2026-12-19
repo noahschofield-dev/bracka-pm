@@ -9,7 +9,7 @@ import * as api from '../features/issues/api'
 import { SidePanelSlotContext } from '../components/Layout/SidePanelSlot'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
 import * as usersApi from '../features/users/api'
-import { hierarchy, makeIssue, otherProject, project, users } from '../test/fixtures'
+import { makeIssue, otherProject, project, scheme, users } from '../test/fixtures'
 import BoardPage from './BoardPage'
 
 // The real board is a Syncfusion Kanban, which doesn't run in jsdom.
@@ -85,7 +85,7 @@ async function ready() {
 beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
-  vi.mocked(hierarchyApi.getHierarchy).mockResolvedValue(hierarchy)
+  vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue([])
 })

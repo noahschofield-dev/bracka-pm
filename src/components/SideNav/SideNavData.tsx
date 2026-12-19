@@ -19,6 +19,6 @@ export function sideNavItems(projectKey: string | null): SideNavItem[] {
         ]
       : []),
     { title: 'PROJECTS', icon: <FoldersIcon size={20} />, link: '/projects' },
-    { title: 'HIERARCHY', icon: <TreeStructureIcon size={20} />, link: '/settings/issue-hierarchy' },
+    { title: 'HIERARCHY', icon: <TreeStructureIcon size={20} />, link: '/settings/hierarchy-schemes' },
   ]
 }

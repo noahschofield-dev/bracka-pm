@@ -1,12 +1,16 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { PlusIcon } from '@phosphor-icons/react'
 import PageButton from '../components/Buttons/PageButton'
 import Modal from '../components/Modal/Modal'
 import PageHeader from '../components/PageHeader/PageHeader'
+import type { HierarchyScheme } from '../../shared/hierarchy.ts'
 import type { Project } from '../../shared/project.ts'
+import { listSchemes } from '../features/hierarchy/api'
+import { schemeById } from '../features/hierarchy/schemes'
 import IssueTypeIcon from '../features/hierarchy/IssueTypeIcon'
 import { archiveProject, restoreProject } from '../features/projects/api'
+import ChangeSchemeModal from '../features/projects/ChangeSchemeModal'
 import ProjectModal from '../features/projects/ProjectModal'
 import { useProjects } from '../features/projects/projectsContext'
 import './ProjectsPage.scss'
@@ -18,6 +22,10 @@ export default function ProjectsPage() {
   const { projects, loading, error, reload, upsertProject } = useProjects()
   const [showArchived, setShowArchived] = useState(false)
   const [modal, setModal] = useState<{ mode: ModalMode; key: number; open: boolean } | null>(null)
+  const [schemes, setSchemes] = useState<HierarchyScheme[] | null>(null)
+  const [schemesLoading, setSchemesLoading] = useState(true)
+  const [schemesError, setSchemesError] = useState<string | null>(null)
+  const [schemeModal, setSchemeModal] = useState<{ project: Project; key: number; open: boolean } | null>(null)
   const [archiving, setArchiving] = useState<Project | null>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -26,11 +34,35 @@ export default function ProjectsPage() {
   const busyRef = useRef(false)
   const counter = useRef(0)
 
+  // The schemes only fill in a field and a dialog, so a failure leaves them null instead of blocking the page.
+  const loadSchemes = useCallback(async () => {
+    setSchemesLoading(true)
+    setSchemesError(null)
+    try {
+      setSchemes(await listSchemes())
+    } catch (err) {
+      setSchemes(null)
+      setSchemesError(err instanceof Error ? err.message : null)
+    } finally {
+      setSchemesLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch
+    void loadSchemes()
+  }, [loadSchemes])
+
   const shown = showArchived ? projects : projects.filter((p) => p.archivedAt === null)
 
   function openModal(mode: ModalMode) {
     counter.current += 1
     setModal({ mode, key: counter.current, open: true })
+  }
+
+  function openSchemeModal(project: Project) {
+    counter.current += 1
+    setSchemeModal({ project, key: counter.current, open: true })
   }
 
   function openArchive(project: Project) {
@@ -145,6 +177,12 @@ export default function ProjectsPage() {
                           onClick={() => openModal({ kind: 'edit', project })}
                         />
                         <PageButton
+                          title="Hierarchy"
+                          variant="secondary"
+                          aria-label={`Change the hierarchy scheme of ${project.name}`}
+                          onClick={() => openSchemeModal(project)}
+                        />
+                        <PageButton
                           title="Archive"
                           variant="tertiary"
                           aria-label={`Archive ${project.name}`}
@@ -165,11 +203,32 @@ export default function ProjectsPage() {
           key={modal.key}
           open={modal.open}
           mode={modal.mode}
+          schemes={schemes}
+          schemesLoading={schemesLoading}
           onClose={() => setModal((current) => (current ? { ...current, open: false } : null))}
           onSaved={(project) => {
             upsertProject(project)
             setAnnouncement(modal.mode.kind === 'add' ? `${project.name} created.` : `${project.name} saved.`)
             setModal((current) => (current ? { ...current, open: false } : null))
+          }}
+        />
+      )}
+      {schemeModal && (
+        <ChangeSchemeModal
+          key={schemeModal.key}
+          open={schemeModal.open}
+          project={schemeModal.project}
+          schemes={schemes}
+          schemesLoading={schemesLoading}
+          schemesError={schemesError}
+          onRetrySchemes={() => void loadSchemes()}
+          onClose={() => setSchemeModal((current) => (current ? { ...current, open: false } : null))}
+          onSaved={(project) => {
+            upsertProject(project)
+            setAnnouncement(`${project.name} now uses ${schemeById(schemes, project.schemeId)?.name ?? 'the new scheme'}.`)
+            setSchemeModal((current) => (current ? { ...current, open: false } : null))
+            // Switching changes the schemes' "used by" counts.
+            void listSchemes().then(setSchemes, () => undefined)
           }}
         />
       )}

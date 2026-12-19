@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Hierarchy } from '../../../shared/hierarchy.ts'
+import { MemoryRouter } from 'react-router'
+import type { Hierarchy, HierarchyScheme } from '../../../shared/hierarchy.ts'
 import { ApiError } from '../../lib/api'
 import * as api from './api'
 import HierarchyEditor from './HierarchyEditor'
@@ -31,14 +32,22 @@ const fixture = (): Hierarchy => ({
   ],
 })
 
+const asScheme = (h: Hierarchy): HierarchyScheme => ({ id: 'sch-1', name: 'Default scheme', isDefault: true, projectCount: 2, ...h })
+const renderEditor = () =>
+  render(
+    <MemoryRouter>
+      <HierarchyEditor schemeId="sch-1" />
+    </MemoryRouter>,
+  )
+
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(api.getHierarchy).mockResolvedValue(fixture())
+  vi.mocked(api.getScheme).mockResolvedValue(asScheme(fixture()))
 })
 
 async function renderLoaded() {
   const user = userEvent.setup()
-  render(<HierarchyEditor />)
+  renderEditor()
   await screen.findByRole('list', { name: 'Hierarchy levels' })
   return user
 }
@@ -46,7 +55,7 @@ async function renderLoaded() {
 describe('HierarchyEditor rendering', () => {
   it('renders levels, types, Default badge, issue counts and insertion buttons', async () => {
     await renderLoaded()
-    expect(screen.getByRole('heading', { level: 1, name: 'Issue hierarchy' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Default scheme' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Epic', 'Standard', 'Sub-task'])
     const standard = screen.getByRole('list', { name: 'Standard issue types' })
     expect(within(standard).getAllByRole('listitem')).toHaveLength(2)
@@ -74,23 +83,23 @@ describe('HierarchyEditor rendering', () => {
 
 describe('E46: loading', () => {
   it('E46: shows Loading… until the data arrives', async () => {
-    let resolve!: (h: Hierarchy) => void
-    vi.mocked(api.getHierarchy).mockReturnValue(new Promise((r) => (resolve = r)))
-    render(<HierarchyEditor />)
+    let resolve!: (h: HierarchyScheme) => void
+    vi.mocked(api.getScheme).mockReturnValue(new Promise((r) => (resolve = r)))
+    renderEditor()
     expect(screen.getByRole('status')).toHaveTextContent('Loading…')
-    resolve(fixture())
+    resolve(asScheme(fixture()))
     await screen.findByRole('list', { name: 'Hierarchy levels' })
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('E46: a load failure shows an alert and Try again retries', async () => {
     const user = userEvent.setup()
-    vi.mocked(api.getHierarchy).mockRejectedValueOnce(new Error('Network down'))
-    render(<HierarchyEditor />)
+    vi.mocked(api.getScheme).mockRejectedValueOnce(new Error('Network down'))
+    renderEditor()
     expect(await screen.findByRole('alert')).toHaveTextContent('Network down')
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('list', { name: 'Hierarchy levels' })).toBeInTheDocument()
-    expect(api.getHierarchy).toHaveBeenCalledTimes(2)
+    expect(api.getScheme).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -111,7 +120,7 @@ describe('E47: move buttons', () => {
     next.levels = [next.levels[1], next.levels[0], next.levels[2]].map((l, i) => ({ ...l, position: i }))
     vi.mocked(api.updateLevel).mockResolvedValue(next)
     await user.click(screen.getByRole('button', { name: 'Move level Standard up' }))
-    expect(api.updateLevel).toHaveBeenCalledWith('L1', { position: 0 })
+    expect(api.updateLevel).toHaveBeenCalledWith('sch-1', 'L1', { position: 0 })
     // Standard is now first, so "up" is disabled and focus falls back to "down".
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move level Standard down' })).toHaveFocus())
     expect(screen.getByText('Moved "Standard" to position 1 of 3.')).toBeInTheDocument()
@@ -122,12 +131,12 @@ describe('E47: move buttons', () => {
     const mk = (order: string[]): Hierarchy => ({
       levels: order.map((n, i) => ({ id: `L${n}`, name: n, position: i, types: [] })),
     })
-    vi.mocked(api.getHierarchy).mockResolvedValue(mk(['A', 'B', 'C', 'D']))
+    vi.mocked(api.getScheme).mockResolvedValue(asScheme(mk(['A', 'B', 'C', 'D'])))
     vi.mocked(api.updateLevel).mockResolvedValue(mk(['A', 'C', 'B', 'D']))
-    render(<HierarchyEditor />)
+    renderEditor()
     await screen.findByRole('list', { name: 'Hierarchy levels' })
     await user.click(screen.getByRole('button', { name: 'Move level B down' }))
-    expect(api.updateLevel).toHaveBeenCalledWith('LB', { position: 2 })
+    expect(api.updateLevel).toHaveBeenCalledWith('sch-1', 'LB', { position: 2 })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move level B down' })).toHaveFocus())
     expect(screen.getByText('Moved "B" to position 3 of 4.')).toBeInTheDocument()
   })
@@ -189,7 +198,7 @@ describe('E49: pending state', () => {
     await user.type(within(dialog).getByLabelText('Name'), 'Theme')
     await user.dblClick(within(dialog).getByRole('button', { name: 'Add level' }))
     expect(api.createLevel).toHaveBeenCalledTimes(1)
-    expect(api.createLevel).toHaveBeenCalledWith({ name: 'Theme', position: 3 })
+    expect(api.createLevel).toHaveBeenCalledWith('sch-1', { name: 'Theme', position: 3 })
     resolve(fixture())
   })
 })
@@ -209,7 +218,7 @@ describe('E50: delete confirmation', () => {
     vi.mocked(api.deleteLevel).mockResolvedValue(fixture())
     await user.click(screen.getByRole('button', { name: 'Delete level Sub-task' }))
     await user.click(within(screen.getByRole('dialog', { name: 'Delete level' })).getByRole('button', { name: 'Delete' }))
-    expect(api.deleteLevel).toHaveBeenCalledWith('L2')
+    expect(api.deleteLevel).toHaveBeenCalledWith('sch-1', 'L2')
 
     vi.mocked(api.deleteType).mockResolvedValue(fixture())
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Story' })).toBeEnabled())
@@ -217,6 +226,6 @@ describe('E50: delete confirmation', () => {
     const dialog = screen.getByRole('dialog', { name: 'Delete issue type' })
     expect(within(dialog).getByText('Delete the "Story" issue type?')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
-    expect(api.deleteType).toHaveBeenCalledWith('t-story')
+    expect(api.deleteType).toHaveBeenCalledWith('sch-1', 't-story')
   })
 })

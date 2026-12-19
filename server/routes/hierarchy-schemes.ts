@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { HIERARCHY_NAME_MAX, ISSUE_TYPE_ICONS } from '../../shared/hierarchy.ts'
@@ -20,6 +20,7 @@ import {
   validationErrorResponse,
   withHierarchyLock,
 } from '../hierarchy/rules.ts'
+import { createScheme, deleteScheme, loadScheme, loadSchemes, renameScheme, requireScheme } from '../hierarchy/schemes.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
 
 const name = z
@@ -34,6 +35,8 @@ const color = z
   .regex(/^#[0-9a-fA-F]{6}$/, 'Color must be a hex value like #4f46e5')
   .transform((value) => value.toLowerCase())
 
+const createSchemeBody = z.object({ name, copyFromId: z.uuid('Invalid scheme id').optional() })
+const renameSchemeBody = z.object({ name })
 const createLevelBody = z.object({ name, position })
 const updateLevelBody = z
   .object({ name, position })
@@ -53,29 +56,87 @@ const updateTypeBody = z
 
 const notFound = () => new HierarchyRuleError('Not found', { status: 404 })
 
-export const hierarchyRoutes = new Hono<AuthEnv>()
+/** A malformed id in the path is a 404, like an unknown one. */
+function pathId(value: string): string {
+  if (!z.uuid().safeParse(value).success) throw notFound()
+  return value
+}
+
+export const hierarchySchemesRoutes = new Hono<AuthEnv>()
   .use(requireAuth)
 
-  // The whole hierarchy: levels top first, each with its types.
-  .get('/', async (c) => c.json({ hierarchy: await loadHierarchy(db) }))
+  // Every scheme with its levels and types: the default first, then by name.
+  .get('/', async (c) => c.json({ schemes: await loadSchemes(db) }))
 
-  // Add a level at a position (0 is the top, the number of levels is the bottom).
-  .post('/levels', async (c) => {
-    const parsed = createLevelBody.safeParse(await c.req.json().catch(() => null))
+  .get('/:id', async (c) => {
+    try {
+      const scheme = await loadScheme(db, pathId(c.req.param('id')))
+      if (!scheme) throw notFound()
+      return c.json({ scheme })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Create a scheme: empty (one level, one type) or as a copy of another.
+  .post('/', async (c) => {
+    const parsed = createSchemeBody.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return validationErrorResponse(c, parsed.error)
     try {
+      const scheme = await withHierarchyLock(async (tx) => {
+        const id = await createScheme(tx, parsed.data)
+        return loadScheme(tx, id)
+      })
+      return c.json({ scheme }, 201)
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  .patch('/:id', async (c) => {
+    try {
+      const id = pathId(c.req.param('id'))
+      const parsed = renameSchemeBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+      const scheme = await withHierarchyLock(async (tx) => {
+        await renameScheme(tx, id, parsed.data.name)
+        return loadScheme(tx, id)
+      })
+      return c.json({ scheme })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  .delete('/:id', async (c) => {
+    try {
+      const id = pathId(c.req.param('id'))
+      await withHierarchyLock((tx) => deleteScheme(tx, id))
+      return c.json({ ok: true })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Add a level at a position (0 is the top, the number of levels is the bottom).
+  .post('/:id/levels', async (c) => {
+    try {
+      const schemeId = pathId(c.req.param('id'))
+      const parsed = createLevelBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
       const hierarchy = await withHierarchyLock(async (tx) => {
-        const h = await loadHierarchy(tx)
+        await requireScheme(tx, schemeId)
+        const h = await loadHierarchy(tx, schemeId)
         assertUniqueName(h, 'level', parsed.data.name)
-        await checkLevelInsert(tx, h, parsed.data.position)
+        await checkLevelInsert(tx, schemeId, h, parsed.data.position)
         const [row] = await tx
           .insert(hierarchyLevel)
-          .values({ name: parsed.data.name, position: h.levels.length })
+          .values({ schemeId, name: parsed.data.name, position: h.levels.length })
           .returning()
         const ids = h.levels.map((level) => level.id)
         ids.splice(parsed.data.position, 0, row.id)
         await applyLevelOrder(tx, ids)
-        return loadHierarchy(tx)
+        return loadHierarchy(tx, schemeId)
       })
       return c.json({ hierarchy }, 201)
     } catch (err) {
@@ -84,14 +145,15 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
   })
 
   // Rename or reorder a level.
-  .patch('/levels/:id', async (c) => {
-    const id = c.req.param('id')
-    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
-    const parsed = updateLevelBody.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return validationErrorResponse(c, parsed.error)
+  .patch('/:id/levels/:levelId', async (c) => {
     try {
+      const schemeId = pathId(c.req.param('id'))
+      const id = pathId(c.req.param('levelId'))
+      const parsed = updateLevelBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
       const hierarchy = await withHierarchyLock(async (tx) => {
-        const h = await loadHierarchy(tx)
+        await requireScheme(tx, schemeId)
+        const h = await loadHierarchy(tx, schemeId)
         const level = h.levels.find((l) => l.id === id)
         if (!level) throw notFound()
         if (parsed.data.name !== undefined) {
@@ -99,7 +161,7 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
           await tx.update(hierarchyLevel).set({ name: parsed.data.name }).where(eq(hierarchyLevel.id, id))
         }
         if (parsed.data.position !== undefined && parsed.data.position !== level.position) {
-          await checkLevelMove(tx, h, level, parsed.data.position)
+          await checkLevelMove(tx, schemeId, h, level, parsed.data.position)
           const ids = moveItem(
             h.levels.map((l) => l.id),
             level.position,
@@ -107,7 +169,7 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
           )
           await applyLevelOrder(tx, ids)
         }
-        return loadHierarchy(tx)
+        return loadHierarchy(tx, schemeId)
       })
       return c.json({ hierarchy })
     } catch (err) {
@@ -115,12 +177,13 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
     }
   })
 
-  .delete('/levels/:id', async (c) => {
-    const id = c.req.param('id')
-    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
+  .delete('/:id/levels/:levelId', async (c) => {
     try {
+      const schemeId = pathId(c.req.param('id'))
+      const id = pathId(c.req.param('levelId'))
       const hierarchy = await withHierarchyLock(async (tx) => {
-        const h = await loadHierarchy(tx)
+        await requireScheme(tx, schemeId)
+        const h = await loadHierarchy(tx, schemeId)
         const level = h.levels.find((l) => l.id === id)
         if (!level) throw notFound()
         await checkLevelDelete(tx, h, level)
@@ -129,7 +192,7 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
           tx,
           h.levels.filter((l) => l.id !== id).map((l) => l.id),
         )
-        return loadHierarchy(tx)
+        return loadHierarchy(tx, schemeId)
       })
       return c.json({ hierarchy })
     } catch (err) {
@@ -138,13 +201,15 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
   })
 
   // Add an issue type to a level.
-  .post('/types', async (c) => {
-    const parsed = createTypeBody.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return validationErrorResponse(c, parsed.error)
-    const { levelId, name: typeName, icon: typeIcon, color: typeColor } = parsed.data
+  .post('/:id/types', async (c) => {
     try {
+      const schemeId = pathId(c.req.param('id'))
+      const parsed = createTypeBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+      const { levelId, name: typeName, icon: typeIcon, color: typeColor } = parsed.data
       const hierarchy = await withHierarchyLock(async (tx) => {
-        const h = await loadHierarchy(tx)
+        await requireScheme(tx, schemeId)
+        const h = await loadHierarchy(tx, schemeId)
         const level = h.levels.find((l) => l.id === levelId)
         if (!level) throw new HierarchyRuleError('Level not found', { field: 'levelId' })
         assertUniqueName(h, 'type', typeName)
@@ -157,7 +222,7 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
         const ids = level.types.map((t) => t.id)
         ids.splice(at, 0, row.id)
         await applyTypeOrder(tx, levelId, ids)
-        return loadHierarchy(tx)
+        return loadHierarchy(tx, schemeId)
       })
       return c.json({ hierarchy }, 201)
     } catch (err) {
@@ -165,16 +230,17 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
     }
   })
 
-  // Edit a type: name, icon, color, level, position, or make it the default.
-  .patch('/types/:id', async (c) => {
-    const id = c.req.param('id')
-    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
-    const parsed = updateTypeBody.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return validationErrorResponse(c, parsed.error)
-    const body = parsed.data
+  // Edit a type: name, icon, color, level, position, or make it the default of its scheme.
+  .patch('/:id/types/:typeId', async (c) => {
     try {
+      const schemeId = pathId(c.req.param('id'))
+      const id = pathId(c.req.param('typeId'))
+      const parsed = updateTypeBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+      const body = parsed.data
       const hierarchy = await withHierarchyLock(async (tx) => {
-        const h = await loadHierarchy(tx)
+        await requireScheme(tx, schemeId)
+        const h = await loadHierarchy(tx, schemeId)
         const type = h.levels.flatMap((l) => l.types).find((t) => t.id === id)
         if (!type) throw notFound()
         if (body.isDefault === false) {
@@ -191,7 +257,7 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
         if (reorder) {
           const remaining = targetLevel.types.filter((t) => t.id !== id)
           at = body.position ?? (moving ? remaining.length : type.position)
-          await checkTypeMove(tx, h, type, targetLevel, at)
+          await checkTypeMove(tx, schemeId, h, type, targetLevel, at)
         }
 
         const changes: Partial<typeof issueType.$inferInsert> = {}
@@ -200,7 +266,19 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
         if (body.color !== undefined) changes.color = body.color
         if (Object.keys(changes).length > 0) await tx.update(issueType).set(changes).where(eq(issueType.id, id))
         if (body.isDefault) {
-          await tx.update(issueType).set({ isDefault: false }).where(eq(issueType.isDefault, true))
+          // Only this scheme's types: other schemes keep their own default.
+          await tx
+            .update(issueType)
+            .set({ isDefault: false })
+            .where(
+              and(
+                eq(issueType.isDefault, true),
+                inArray(
+                  issueType.levelId,
+                  h.levels.map((l) => l.id),
+                ),
+              ),
+            )
           await tx.update(issueType).set({ isDefault: true }).where(eq(issueType.id, id))
         }
         if (reorder) {
@@ -215,7 +293,7 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
             )
           }
         }
-        return loadHierarchy(tx)
+        return loadHierarchy(tx, schemeId)
       })
       return c.json({ hierarchy })
     } catch (err) {
@@ -223,12 +301,13 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
     }
   })
 
-  .delete('/types/:id', async (c) => {
-    const id = c.req.param('id')
-    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
+  .delete('/:id/types/:typeId', async (c) => {
     try {
+      const schemeId = pathId(c.req.param('id'))
+      const id = pathId(c.req.param('typeId'))
       const hierarchy = await withHierarchyLock(async (tx) => {
-        const h = await loadHierarchy(tx)
+        await requireScheme(tx, schemeId)
+        const h = await loadHierarchy(tx, schemeId)
         const level = h.levels.find((l) => l.types.some((t) => t.id === id))
         const type = level?.types.find((t) => t.id === id)
         if (!level || !type) throw notFound()
@@ -239,11 +318,10 @@ export const hierarchyRoutes = new Hono<AuthEnv>()
           level.id,
           level.types.filter((t) => t.id !== id).map((t) => t.id),
         )
-        return loadHierarchy(tx)
+        return loadHierarchy(tx, schemeId)
       })
       return c.json({ hierarchy })
     } catch (err) {
       return ruleErrorResponse(c, err)
     }
   })
-

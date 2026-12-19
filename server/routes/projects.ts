@@ -22,8 +22,10 @@ import {
   type Tx,
 } from '../hierarchy/rules.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
+import { defaultSchemeId, loadScheme } from '../hierarchy/schemes.ts'
 import { loadProject, loadProjects } from '../projects/queries.ts'
 import { archivedMessage, assertKeyAvailable } from '../projects/rules.ts'
+import { projectTypeUsage, switchProjectScheme } from '../projects/scheme.ts'
 import { createSection, deleteSection, updateSection } from '../projects/sections.ts'
 
 const nameSchema = z
@@ -50,7 +52,12 @@ const createBody = z.object({
   description: descriptionSchema.optional(),
   icon: iconSchema.optional(),
   color: colorSchema.optional(),
+  schemeId: z.uuid('Invalid scheme id').optional(),
 })
+
+// Each type in use -> a type of the target scheme. Keys and values are type ids.
+const typeMapSchema = z.record(z.uuid('Invalid type id'), z.uuid('Invalid type id'), 'typeMap must be an object of type ids')
+const switchSchemeBody = z.object({ schemeId: z.uuid('Invalid scheme id'), typeMap: typeMapSchema.optional() })
 
 const updateBody = z
   .object({
@@ -109,12 +116,20 @@ export const projectsRoutes = new Hono<AuthEnv>()
     try {
       const id = await withHierarchyLock(async (tx) => {
         await assertKeyAvailable(tx, key)
+        let schemeId = parsed.data.schemeId
+        if (schemeId) {
+          if (!(await loadScheme(tx, schemeId))) throw new HierarchyRuleError('Scheme not found', { field: 'schemeId' })
+        } else {
+          schemeId = (await defaultSchemeId(tx)) ?? undefined
+          if (!schemeId) throw new Error('There is no default hierarchy scheme')
+        }
         const [row] = await tx
           .insert(project)
           .values({
             name,
             key,
             description: description ?? null,
+            schemeId,
             icon: icon ?? DEFAULT_PROJECT_ICON,
             color: color ?? DEFAULT_PROJECT_COLOR,
             createdBy: c.get('user').id,
@@ -156,6 +171,32 @@ export const projectsRoutes = new Hono<AuthEnv>()
           .set({ ...changes, updatedAt: new Date() })
           .where(eq(project.id, id))
       })
+      return c.json({ project: await loadProject(db, id) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // The types the project's own issues use, with counts. Works for archived projects too.
+  .get('/:id/type-usage', async (c) => {
+    try {
+      const id = parseId(c.req.param('id'))
+      const [found] = await db.select({ id: project.id }).from(project).where(eq(project.id, id))
+      if (!found) throw notFound()
+      return c.json({ types: await projectTypeUsage(db, id) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Use another hierarchy scheme. Every type the project's issues use must be mapped to a type of
+  // the new scheme, unless the project has no issues.
+  .post('/:id/scheme', async (c) => {
+    try {
+      const id = parseId(c.req.param('id'))
+      const parsed = switchSchemeBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+      await withHierarchyLock((tx) => switchProjectScheme(tx, id, parsed.data))
       return c.json({ project: await loadProject(db, id) })
     } catch (err) {
       return ruleErrorResponse(c, err)

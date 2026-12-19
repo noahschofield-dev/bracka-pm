@@ -8,7 +8,7 @@ import * as api from '../features/issues/api'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
 import * as usersApi from '../features/users/api'
 import { fakeTree } from '../test/fakeListTreeControls'
-import { hierarchy, makeIssue, otherProject, project, users } from '../test/fixtures'
+import { makeIssue, otherProject, project, scheme, users } from '../test/fixtures'
 import ListPage from './ListPage'
 
 vi.mock('../features/list/ListTree', async () => await import('../test/fakeListTree'))
@@ -52,7 +52,7 @@ function renderList(issues: Issue[] = OPS) {
 
 async function ready() {
   await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull())
-  await waitFor(() => expect(hierarchyApi.getHierarchy).toHaveBeenCalled())
+  await waitFor(() => expect(hierarchyApi.listSchemes).toHaveBeenCalled())
   await act(async () => {})
 }
 
@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
   fakeTree.reset()
-  vi.mocked(hierarchyApi.getHierarchy).mockResolvedValue(hierarchy)
+  vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue([])
 })

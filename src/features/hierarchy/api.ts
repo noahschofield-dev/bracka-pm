@@ -1,4 +1,4 @@
-import type { Hierarchy, IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import type { Hierarchy, HierarchyScheme, IssueTypeIconName } from '../../../shared/hierarchy.ts'
 import { apiRequest } from '../../lib/api'
 
 type HierarchyResponse = { hierarchy: Hierarchy }
@@ -11,26 +11,53 @@ const send = async (url: string, method: string, payload?: unknown): Promise<Hie
     })
   ).hierarchy
 
-export async function getHierarchy(): Promise<Hierarchy> {
-  return (await apiRequest<HierarchyResponse>('/api/hierarchy')).hierarchy
+const base = (schemeId: string) => `/api/hierarchy-schemes/${schemeId}`
+
+/** Every scheme with its levels and types: the default first, then by name. */
+export async function listSchemes(): Promise<HierarchyScheme[]> {
+  return (await apiRequest<{ schemes: HierarchyScheme[] }>('/api/hierarchy-schemes')).schemes
 }
 
-export const createLevel = (input: { name: string; position: number }) => send('/api/hierarchy/levels', 'POST', input)
+export async function getScheme(id: string): Promise<HierarchyScheme> {
+  return (await apiRequest<{ scheme: HierarchyScheme }>(base(id))).scheme
+}
 
-export const updateLevel = (id: string, changes: { name?: string; position?: number }) =>
-  send(`/api/hierarchy/levels/${id}`, 'PATCH', changes)
+/** Creates a scheme: empty, or a copy of `copyFromId`. */
+export async function createScheme(input: { name: string; copyFromId?: string }): Promise<HierarchyScheme> {
+  return (
+    await apiRequest<{ scheme: HierarchyScheme }>('/api/hierarchy-schemes', { method: 'POST', body: JSON.stringify(input) })
+  ).scheme
+}
 
-export const deleteLevel = (id: string) => send(`/api/hierarchy/levels/${id}`, 'DELETE')
+export async function renameScheme(id: string, name: string): Promise<HierarchyScheme> {
+  return (await apiRequest<{ scheme: HierarchyScheme }>(base(id), { method: 'PATCH', body: JSON.stringify({ name }) })).scheme
+}
 
-export const createType = (input: {
-  levelId: string
-  name: string
-  icon: IssueTypeIconName
-  color: string
-  position?: number
-}) => send('/api/hierarchy/types', 'POST', input)
+export async function deleteScheme(id: string): Promise<void> {
+  await apiRequest<{ ok: true }>(base(id), { method: 'DELETE' })
+}
+
+export const createLevel = (schemeId: string, input: { name: string; position: number }) =>
+  send(`${base(schemeId)}/levels`, 'POST', input)
+
+export const updateLevel = (schemeId: string, id: string, changes: { name?: string; position?: number }) =>
+  send(`${base(schemeId)}/levels/${id}`, 'PATCH', changes)
+
+export const deleteLevel = (schemeId: string, id: string) => send(`${base(schemeId)}/levels/${id}`, 'DELETE')
+
+export const createType = (
+  schemeId: string,
+  input: {
+    levelId: string
+    name: string
+    icon: IssueTypeIconName
+    color: string
+    position?: number
+  },
+) => send(`${base(schemeId)}/types`, 'POST', input)
 
 export const updateType = (
+  schemeId: string,
   id: string,
   changes: {
     name?: string
@@ -40,6 +67,6 @@ export const updateType = (
     position?: number
     isDefault?: boolean
   },
-) => send(`/api/hierarchy/types/${id}`, 'PATCH', changes)
+) => send(`${base(schemeId)}/types/${id}`, 'PATCH', changes)
 
-export const deleteType = (id: string) => send(`/api/hierarchy/types/${id}`, 'DELETE')
+export const deleteType = (schemeId: string, id: string) => send(`${base(schemeId)}/types/${id}`, 'DELETE')

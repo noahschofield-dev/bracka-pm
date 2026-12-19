@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import PageButton from '../components/Buttons/PageButton'
 import PageHeader from '../components/PageHeader/PageHeader'
+import { listedSchemes, schemeById, schemeOfType } from '../features/hierarchy/schemes'
 import BulkBar from '../features/list/BulkBar'
 import BulkEditModal from '../features/list/BulkEditModal'
 import { createIssue } from '../features/issues/api'
@@ -113,7 +114,7 @@ export default function ListPage() {
   )
   // An archived project can be read but not changed.
   const readOnly = project.archivedAt !== null
-  const { hierarchy, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
+  const { schemes, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
   const { data: session } = useSession()
   const currentUserId = session?.user?.id ?? null
   const [searchParams, setSearchParams] = useSearchParams()
@@ -154,12 +155,16 @@ export default function ListPage() {
 
   // ---- The rows
   const rollups = useMemo(() => computeRollups(issues), [issues])
+  // The schemes the list needs: the project's, plus any used by items added from other projects.
+  const hierarchies = useMemo(() => listedSchemes(schemes, issues, project.schemeId), [schemes, issues, project.schemeId])
+  // What the cells read (only whether it is loaded): the open project's scheme.
+  const hierarchy = useMemo(() => schemeById(schemes, project.schemeId), [schemes, project.schemeId])
   const { rows, matchIds, filtered } = useMemo(
     () =>
       buildListRows({
         projectId: project.id,
         issues,
-        hierarchy,
+        hierarchies,
         users,
         rollups,
         query,
@@ -169,7 +174,7 @@ export default function ListPage() {
         pinnedIds,
         addingUnder,
       }),
-    [project.id, issues, hierarchy, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder],
+    [project.id, issues, hierarchies, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder],
   )
   const issuesById = useMemo(() => new Map(issues.map((issue) => [issue.id, issue])), [issues])
   const neighbours = useMemo(() => siblingNeighbours(rows), [rows])
@@ -329,15 +334,21 @@ export default function ListPage() {
     if (body) void runMove(id, body, direction)
   }
 
+  /** The hierarchy of the dragged issue's home project (items from other projects keep their own scheme). */
+  function schemeOfDragged(draggedId: string) {
+    const dragged = issuesById.get(draggedId)
+    return dragged ? schemeOfType(schemes, dragged.typeId) : null
+  }
+
   function onDrop(draggedId: string, target: ListRow, position: DropPosition) {
     if (sortActive) return
-    const plan = planDrop({ issues, hierarchy, draggedId, target, position })
+    const plan = planDrop({ issues, hierarchy: schemeOfDragged(draggedId), draggedId, target, position })
     if (plan.kind === 'refused') setAlert(`Can't move ${codeOf(draggedId)} there: ${plan.reason}`)
     else if (plan.kind === 'move') void runMove(draggedId, plan.body, 'drop')
   }
 
   function onDragCheck(draggedId: string, target: ListRow, position: DropPosition) {
-    return planDrop({ issues, hierarchy, draggedId, target, position }).kind !== 'refused'
+    return planDrop({ issues, hierarchy: schemeOfDragged(draggedId), draggedId, target, position }).kind !== 'refused'
   }
 
   async function onBulkApply(input: BulkIssueUpdate) {
@@ -428,7 +439,7 @@ export default function ListPage() {
       <ListToolbar
         query={query}
         onChange={changeQuery}
-        hierarchy={hierarchy}
+        hierarchies={hierarchies}
         users={users}
         labels={labels}
         currentUser={currentUser}
@@ -498,7 +509,7 @@ export default function ListPage() {
         open={moveOpen}
         issue={moveIssueRow}
         issues={issues}
-        hierarchy={hierarchy}
+        hierarchy={moveIssueRow ? schemeOfType(schemes, moveIssueRow.typeId) : null}
         onClose={() => setMoveOpen(false)}
         onMove={async (parentId) => {
           if (!moveId) return
@@ -510,6 +521,7 @@ export default function ListPage() {
         issue={moveProjectId ? (issuesById.get(moveProjectId) ?? null) : null}
         issues={issues}
         projects={projects}
+        schemes={schemes}
         onClose={() => setMoveProjectOpen(false)}
         onMove={onMoveToProject}
       />

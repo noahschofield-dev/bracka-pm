@@ -68,6 +68,9 @@ export const ISSUE_TYPE_COLORS: readonly { name: string; value: string }[] = [
 ]
 
 export const HIERARCHY_NAME_MAX = 50
+
+export const HIERARCHY_MODES = ['strict', 'flexible', 'free'] as const
+export type HierarchyMode = (typeof HIERARCHY_MODES)[number]
 export const CONFLICT_LIST_LIMIT = 50
 
 export interface IssueType {
@@ -96,6 +99,24 @@ export interface Hierarchy {
   /** Sorted by position, top level first. */
   levels: HierarchyLevel[]
 }
+
+/** A named hierarchy: the levels and types that a project's issues use. `projectCount` includes archived projects. */
+export interface HierarchyScheme extends Hierarchy {
+  id: string
+  name: string
+  isDefault: boolean
+  projectCount: number
+}
+
+/** A type in use by some issues, with how many. */
+export interface TypeUsage {
+  typeId: string
+  name: string
+  count: number
+}
+
+/** Type in use -> type in the target scheme. */
+export type TypeMap = Record<string, string>
 
 export interface IssueRef {
   id: string

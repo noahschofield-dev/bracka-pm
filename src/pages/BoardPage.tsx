@@ -4,6 +4,7 @@ import { ColumnsIcon, PlusIcon, RowsIcon } from '@phosphor-icons/react'
 import PageButton from '../components/Buttons/PageButton'
 import KanbanBoard from '../components/KanbanBoard/KanbanBoard'
 import PageHeader from '../components/PageHeader/PageHeader'
+import { listedSchemes, schemeOfType } from '../features/hierarchy/schemes'
 import CreateIssueModal from '../features/issues/CreateIssueModal'
 import IssueDetailsPanel from '../features/issues/IssueDetailsPanel'
 import MoveToProjectModal from '../features/issues/MoveToProjectModal'
@@ -34,7 +35,7 @@ export default function BoardPage() {
   } = useIssues(project.id)
   // An archived project can be read but not changed.
   const readOnly = project.archivedAt !== null
-  const { hierarchy, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
+  const { schemes, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
   const [groupBy, setGroupBy] = useState<GroupBy>(readGroupBy)
   const [createOpen, setCreateOpen] = useState(false)
   // Changing the key remounts the dialog, so every open starts from a fresh form.
@@ -58,6 +59,9 @@ export default function BoardPage() {
   }, [focusBoard])
 
   const rollups = useMemo(() => computeRollups(issues), [issues])
+  // The schemes the board needs: the project's, plus any used by items added from other projects.
+  const hierarchies = useMemo(() => listedSchemes(schemes, issues, project.schemeId), [schemes, issues, project.schemeId])
+  const detailsIssue = issues.find((issue) => issue.id === detailsId) ?? null
 
   function openCreate(parentId: string | null) {
     setCreateParentId(parentId)
@@ -174,7 +178,7 @@ export default function BoardPage() {
         ) : (
           <KanbanBoard
             issues={issues}
-            hierarchy={hierarchy}
+            hierarchies={hierarchies}
             users={users}
             groupBy={groupBy}
             projectId={project.id}
@@ -193,7 +197,7 @@ export default function BoardPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={onCreated}
-        hierarchy={hierarchy}
+        schemes={schemes}
         projects={projects}
         project={project}
         issues={issues}
@@ -204,9 +208,9 @@ export default function BoardPage() {
       />
       <IssueDetailsPanel
         open={detailsOpen}
-        issue={issues.find((issue) => issue.id === detailsId) ?? null}
+        issue={detailsIssue}
         issues={issues}
-        hierarchy={hierarchy}
+        hierarchy={detailsIssue ? schemeOfType(schemes, detailsIssue.typeId) : null}
         users={users}
         labels={labels}
         currentUser={currentUser}
@@ -230,6 +234,7 @@ export default function BoardPage() {
         issue={issues.find((issue) => issue.id === moveId) ?? null}
         issues={issues}
         projects={projects}
+        schemes={schemes}
         onClose={() => setMoveOpen(false)}
         onMove={onMoveToProject}
       />

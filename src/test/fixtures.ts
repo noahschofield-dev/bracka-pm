@@ -1,5 +1,5 @@
 // Synthetic hierarchy, users and issues for web tests.
-import type { Hierarchy, IssueType } from '../../shared/hierarchy.ts'
+import type { Hierarchy, HierarchyScheme, IssueType } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
 import type { Project } from '../../shared/project.ts'
 import type { UserSummary } from '../../shared/user.ts'
@@ -28,11 +28,26 @@ export const hierarchy: Hierarchy = {
   ],
 }
 
+/** The synthetic default scheme: the hierarchy above. */
+export const scheme: HierarchyScheme = { id: 'sch-1', name: 'Default scheme', isDefault: true, projectCount: 2, ...hierarchy }
+
+/** A second synthetic scheme with other levels (Phase > Step) and types (Phase, Task). */
+export const otherScheme: HierarchyScheme = {
+  id: 'sch-2',
+  name: 'Phased scheme',
+  isDefault: false,
+  projectCount: 0,
+  levels: [
+    { id: 'L20', name: 'Phase', position: 0, types: [type('t2-phase', 'L20', 'Phase', 0)] },
+    { id: 'L21', name: 'Step', position: 1, types: [type('t2-task', 'L21', 'Task', 0, true)] },
+  ],
+}
+
 export const ada: UserSummary = { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' }
 export const bob: UserSummary = { id: 'u-bob', name: 'Bob Byron', email: 'bob@example.com' }
 export const users = [ada, bob]
 
-const projectDefaults = { description: null, icon: 'folder', archivedAt: null, previousKeys: [] as string[] } as const
+const projectDefaults = { description: null, schemeId: 'sch-1', icon: 'folder', archivedAt: null, previousKeys: [] as string[] } as const
 
 /** A synthetic default project (key BRK). */
 export const project: Project = {

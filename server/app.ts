@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { auth } from './auth.ts'
-import { hierarchyRoutes } from './routes/hierarchy.ts'
+import { hierarchySchemesRoutes } from './routes/hierarchy-schemes.ts'
 import { issuesRoutes } from './routes/issues.ts'
 import { labelsRoutes } from './routes/labels.ts'
 import { projectsRoutes } from './routes/projects.ts'
@@ -15,7 +15,7 @@ export const app = new Hono()
 // All Better Auth endpoints live under /api/auth/* (sign-up, sign-in, sign-out, get-session, ...).
 app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
 
-app.route('/api/hierarchy', hierarchyRoutes)
+app.route('/api/hierarchy-schemes', hierarchySchemesRoutes)
 app.route('/api/issues', issuesRoutes)
 app.route('/api/projects', projectsRoutes)
 app.route('/api/users', usersRoutes)
