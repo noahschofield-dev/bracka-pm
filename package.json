@@ -24,8 +24,6 @@
     "@phosphor-icons/react": "^2.1.10",
     "@syncfusion/ej2-base": "^35.2.15",
     "@syncfusion/ej2-material3-theme": "^35.2.17",
-    "@syncfusion/ej2-react-calendars": "~35.2.17",
-    "@syncfusion/ej2-react-dropdowns": "~35.2.17",
     "@syncfusion/ej2-react-kanban": "^35.2.12",
     "@syncfusion/ej2-react-richtexteditor": "~35.2.17",
     "@syncfusion/ej2-react-treegrid": "~35.2.17",

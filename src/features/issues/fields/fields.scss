@@ -1,36 +1,10 @@
 @use '../../../styles/tokens' as *;
 
-// Makes Syncfusion pickers look like .form-control. Scoped under .issue-field.
+// Makes the Syncfusion rich text editor look like our own fields. The pickers are styled in
+// components/Select and components/DatePicker.
 .issue-field {
   width: 100%;
   min-width: 0;
-
-  .e-input-group,
-  .e-input-group.e-control-wrapper,
-  .e-multi-select-wrapper {
-    border: 1px solid $color-gray-300;
-    border-radius: $radius-md;
-    background: $color-bg;
-    font-family: $font-family-base;
-
-    &.e-input-focus {
-      border-color: $color-primary;
-      box-shadow: 0 0 0 1px $color-primary;
-    }
-  }
-
-  .e-input-group input.e-input,
-  .e-input-group.e-control-wrapper input.e-input,
-  .e-multi-select-wrapper input[type='text'] {
-    color: $color-text;
-    font-family: $font-family-base;
-    font-size: $font-size-base;
-  }
-
-  // Long labels and values wrap instead of widening the form.
-  .e-multi-select-wrapper .e-chips > .e-chipcontent {
-    overflow-wrap: anywhere;
-  }
 
   &--editor .e-richtexteditor {
     border: 1px solid $color-gray-300;
@@ -44,29 +18,6 @@
     .e-content {
       overflow-wrap: anywhere;
     }
-  }
-
-  &__option {
-    display: inline-flex;
-    align-items: center;
-    gap: $space-2;
-    min-width: 0;
-  }
-
-  &__key {
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  &__title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__muted {
-    color: $color-text-muted;
-    font-size: 0.75rem;
   }
 }
 

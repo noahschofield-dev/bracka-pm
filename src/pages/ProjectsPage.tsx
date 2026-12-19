@@ -143,10 +143,14 @@ export default function ProjectsPage() {
               const archived = project.archivedAt !== null
               return (
                 <tr key={project.id}>
-                  <td className="projects-page__name">
-                    <IssueTypeIcon icon={project.icon} color={project.color} />
-                    <Link to={`/p/${project.key}/board`} title={project.name}>{project.name}</Link>
-                    {archived && <span className="projects-page__badge">Archived</span>}
+                  <td>
+                    <div className="projects-page__name">
+                      <IssueTypeIcon icon={project.icon} color={project.color} />
+                      <Link to={`/p/${project.key}/board`} title={project.name}>
+                        {project.name}
+                      </Link>
+                      {archived && <span className="projects-page__badge">Archived</span>}
+                    </div>
                   </td>
                   <td>{project.key}</td>
                   <td className="projects-page__description" title={project.description ?? undefined}>

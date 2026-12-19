@@ -71,9 +71,17 @@ const ACTIONS_WIDTH = 52
 
 type Template = (row: ListRow) => ReactNode
 
-/** One template per column. They're created once per store and capture it, so they never depend on React context. */
-function buildTemplates(store: ListStore): Record<ListColumnId, Template> {
+/**
+ * One template per column. They're created once per store and capture it, so they never depend on React context.
+ *
+ * Every template, including the select and actions ones, must keep the same identity between renders.
+ * When one changes, the Syncfusion wrapper removes the cells of every column and doesn't put them back.
+ */
+function buildTemplates(store: ListStore): Record<ListColumnId | 'select' | 'actions', Template> & { selectHeader: () => ReactNode } {
   return {
+    selectHeader: () => <SelectAllHeader store={store} />,
+    select: (row) => <SelectCell row={row} store={store} />,
+    actions: (row) => <RowActionsMenu row={row} store={store} />,
     key: (row) => <KeyCell row={row} store={store} />,
     type: (row) => <TypeCell row={row} store={store} />,
     summary: (row) => <SummaryCell row={row} store={store} />,
@@ -384,8 +392,8 @@ function ListGrid({
           minWidth={SELECT_WIDTH}
           allowReordering={false}
           allowResizing={false}
-          headerTemplate={() => <SelectAllHeader store={store} />}
-          template={(row: ListRow) => <SelectCell row={row} store={store} />}
+          headerTemplate={templates.selectHeader}
+          template={templates.select}
         />
         {visible.map((id) => (
           <ColumnDirective
@@ -404,7 +412,7 @@ function ListGrid({
           minWidth={ACTIONS_WIDTH}
           allowReordering={false}
           allowResizing={false}
-          template={(row: ListRow) => <RowActionsMenu row={row} store={store} />}
+          template={templates.actions}
         />
         {/* The primary key the drag and drop needs. Last, so it never shifts the tree column's index. */}
         <ColumnDirective field="id" isPrimaryKey visible={false} />

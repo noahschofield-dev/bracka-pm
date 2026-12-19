@@ -1,6 +1,8 @@
-// The only import path the dialog and panel use for Syncfusion pickers and the editor.
+// The only import path the dialogs, panel and list use for the issue pickers and the editor.
+// The pickers are our own (components/Select, components/DatePicker). Only the editor is Syncfusion.
 // Tests replace this module with native-input fakes (src/test/fakeFields.tsx).
 import { lazy } from 'react'
+import './fields.scss'
 
 export { default as TypeSelect } from './TypeSelect'
 export { default as ParentPicker } from './ParentPicker'

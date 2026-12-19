@@ -96,14 +96,22 @@
     min-width: 0;
 
     .form-control,
-    .issue-field {
+    .picker {
       height: 32px;
+      min-height: 0;
       padding-top: 0;
       padding-bottom: 0;
     }
 
-    .issue-field {
-      padding: 0;
+    // Labels stay on one line and scroll sideways.
+    .picker--tags {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .picker__tag {
+      flex: none;
     }
   }
 

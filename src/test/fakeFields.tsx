@@ -1,5 +1,6 @@
-// Native-input stand-ins for src/features/issues/fields (the Syncfusion wrappers), which don't
-// work well in jsdom. They follow the same props contracts. Use them in a test with:
+// Native-input stand-ins for src/features/issues/fields. The editor (Syncfusion) doesn't run in
+// jsdom, and native inputs keep the page tests short. They follow the same props contracts, except
+// that LabelsInput reports every change. The real pickers have their own tests. Use these with:
 //   vi.mock('./fields', async () => await import('../../test/fakeFields'))
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Hierarchy } from '../../shared/hierarchy.ts'
