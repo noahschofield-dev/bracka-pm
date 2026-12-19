@@ -12,10 +12,10 @@ email/password authentication, and Postgres running in Docker.
 | Layer | Choice |
 |---|---|
 | Frontend | React 19, TypeScript, Vite, React Router, SCSS |
-| UI components | Syncfusion (Community License), Material 3 theme; own app shell components (see "UI components") |
+| UI components | Our own (see "UI components"). Syncfusion (Community License, Material 3 theme) only for the large ones: board, list and rich text editor |
 | Issue board | Syncfusion Kanban (`@syncfusion/ej2-react-kanban`), restyled to match the app |
 | Issue list | Syncfusion TreeGrid (`@syncfusion/ej2-react-treegrid`), restyled to match the app |
-| Pickers and dates | Syncfusion DropDownList, ComboBox, MultiSelect and DatePicker (`@syncfusion/ej2-react-dropdowns`, `@syncfusion/ej2-react-calendars`) |
+| Pickers and dates | Our own `Select`, `Combobox`, `TagInput` and `DatePicker` (`src/components/`) |
 | Rich text | Syncfusion RichTextEditor (`@syncfusion/ej2-react-richtexteditor`), lazy-loaded |
 | HTML sanitizing | `sanitize-html` (server only) |
 | Icons | [Phosphor](https://phosphoricons.com) (`@phosphor-icons/react`) |
@@ -126,9 +126,10 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── lib/api.ts            apiRequest + ApiError (keeps the `field` and `conflicts` of an error body)
     ├── auth/ProtectedRoute.tsx   Redirects to /login when signed out
     ├── hooks/useModalFocus.ts    Focus handling for Modal and SidePanel
+    ├── hooks/useNativeKeyDown.ts   A keydown listener on the element itself, so the pickers also work inside list cells
     ├── hooks/useKeyboardShortcut.ts   Single-key shortcuts that ignore typing in fields (the C shortcut)
     ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk, projects and sections), useIssueLookups (hierarchy schemes, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, IssueProjects (the panel's Projects section), RichTextView, EditableText
-    ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported). `MultiOptionSelect` is the checkbox multi-select the List filters use
+    ├── features/issues/fields/   The issue pickers (thin wrappers around `components/Select` and `components/DatePicker`) and the Syncfusion rich text editor (the only place it's imported). `MultiOptionSelect` is the checkbox multi-select the List filters use
     ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal
     ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, ChangeSchemeModal, SectionModal and DeleteSectionModal (the Sections page dialogs), placement.ts (an issue's rank and section in one project), projectPrefs (last-used project), useNavProject
     ├── features/users/       api.ts (GET /api/users)
@@ -142,6 +143,9 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── Modal/            Centered dialog over a dimmed page
     │   ├── SidePanel/        Docked right panel that squeezes the page
     │   ├── FormField/        Label + error wrapper and the `.form-control` input style
+    │   ├── Select/           Our dropdowns: Select (one or many fixed choices), Combobox (searchable), TagInput (chips)
+    │   ├── DatePicker/       Date box with a calendar; dateMath.ts holds its date helpers
+    │   ├── Popover/          The floating box the pickers open (placed under or above the control, on <body>)
     │   ├── UserAvatar/       Circle with a user's initials
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides, card template and SwimlaneHeader (the lane name template)
     ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, HierarchySchemesPage, IssueHierarchyPage (one scheme's editor)
@@ -580,10 +584,10 @@ issues are in the way of a hierarchy change.
 - `buildCardRecords` (`components/KanbanBoard/cardRecords.ts`) turns issues into the card records
   (assignee, priority, due date, overdue flag). The details panel's roll-ups come from
   `computeRollups` (`shared/rollup.ts`), so they update the moment something changes.
-- Every Syncfusion picker and the rich text editor sits behind `src/features/issues/fields/`
-  (`TypeSelect`, `ParentPicker`, `UserPicker`, `OptionSelect`, `DateInput`, `LabelsInput`,
-  `DescriptionEditor`). The dialog and panel import only from that folder, and web tests replace it
-  with native-input fakes (`src/test/fakeFields.tsx`).
+- Every issue picker and the rich text editor sits behind `src/features/issues/fields/`
+  (`TypeSelect`, `ParentPicker`, `UserPicker`, `OptionSelect`, `MultiOptionSelect`, `DateInput`,
+  `LabelsInput`, `DescriptionEditor`). The dialogs, panel and list import only from that folder, and page
+  tests replace it with native-input fakes (`src/test/fakeFields.tsx`).
 - Card contents and column headers use our own templates. All Syncfusion styling is overridden
   in `KanbanBoard.scss`, scoped under `.kanban-board`. Syncfusion's theme uses long selectors, so
   the overrides repeat that chain instead of using `!important`.
@@ -946,20 +950,37 @@ instead of hard-coded values.
 Fonts (Poppins for text, Inter for navigation, Zen Dots for the wordmark) are loaded from
 Google Fonts by the `<link>` tags in `index.html`.
 
+## Pickers (dropdowns, labels, dates)
+
+Small controls are our own, styled with the tokens. **Don't add Syncfusion dropdowns, date pickers or other small
+controls**: Syncfusion is only for the large components (see the next section).
+
+| Component | Use it for |
+|---|---|
+| `Select` | A list of fixed choices. `multiple` shows checkboxes and stays open |
+| `Combobox` | One choice from a list people search by typing. `allowClear` adds an option and a button that clear it |
+| `TagInput` | Names as chips. Enter adds what was typed, Backspace removes the last one |
+| `DatePicker` | A date, typed (`17 Dec 2026`, `2026-12-17`, or numbers in the browser's order) or chosen in the calendar |
+
+- They follow the ARIA combobox pattern: focus stays in the control, and the list or calendar is announced through
+  `aria-activedescendant`. Give the control an `id` and a `<label htmlFor>` (or `FormField`) to name it.
+- Keys: arrows, Enter, Escape (closes only the list, not the dialog around it), typing to jump or search. In the
+  calendar, PageUp / PageDown change the month, with Shift the year.
+- `TagInput` reports its value when focus leaves it (or on Enter in the empty box), not for every chip, so the details
+  panel saves once. Ctrl/Cmd+Enter hands over a typed label or date before the dialog submits.
+- The shared look of the closed control is `.picker` in `components/Select/Select.scss`.
+
 ## Syncfusion
 
 - The license key is registered in `src/main.tsx` before anything renders.
-- Installed: `@syncfusion/ej2-base`, the Material 3 theme, the Kanban (`@syncfusion/ej2-react-kanban`),
-  `@syncfusion/ej2-react-dropdowns` (DropDownList, ComboBox, MultiSelect),
-  `@syncfusion/ej2-react-calendars` (DatePicker), `@syncfusion/ej2-react-richtexteditor` and
-  `@syncfusion/ej2-react-treegrid` (the List page's TreeGrid).
+- Used for the large components only: the Kanban (`@syncfusion/ej2-react-kanban`), the List page's TreeGrid
+  (`@syncfusion/ej2-react-treegrid`) and the rich text editor (`@syncfusion/ej2-react-richtexteditor`), with
+  `@syncfusion/ej2-base` and the Material 3 theme.
   Add other component packages as you need them. **Keep new Syncfusion packages on the 35.2 line
   (`~35.2.x`)** so `ej2-base` isn't installed twice (`npm ls @syncfusion/ej2-base` should show one version).
-- The pickers and the rich text editor are only imported inside `src/features/issues/fields/`.
-  Each wrapper imports its theme CSS (`drop-down-list`, `combo-box`, `multi-select`, `datepicker`,
-  `rich-text-editor`) and sets `cssClass="issue-field"`; `fields.scss` restyles them under that class
-  so they match `.form-control`. The editor is lazy-loaded (`lazy(() => import(...))`), so it is a
-  separate chunk that loads when a description is first opened.
+- The rich text editor is only imported in `src/features/issues/fields/DescriptionEditor.tsx`, with its theme CSS
+  (`rich-text-editor`) and `cssClass="issue-field"`; `fields.scss` restyles it under that class. It's lazy-loaded
+  (`lazy(() => import(...))`), so it is a separate chunk that loads when a description is first opened.
 - The TreeGrid is only imported in `src/features/list/ListTree.tsx`, which imports `styles/treegrid/index.css`.
   Our overrides are in `ListTree.scss` under `.list-tree`, using tokens only.
 - Use the same theme for every component and import its CSS per component from
@@ -1009,10 +1030,11 @@ applies the migrations to a scratch `*_migration_test` database to check data su
 wrap the rows in `withTreePaths(rows)` (`server/test/tree-helpers.ts`). Test files that write issues call
 `afterEach(expectTreeConsistent)`, which compares every issue's `path` and `depth` with a recursive walk of `parent_id` (I19).
 
-**Syncfusion in web tests.** jsdom can't run the Syncfusion pickers or the editor, so web tests
-mock `src/features/issues/fields` with the native-input fakes in `src/test/fakeFields.tsx`.
-The real wrappers are checked by hand in a browser. The List page's tests also replace `ListTree`
-(the only TreeGrid importer) with `src/test/fakeListTree.tsx`.
+**Pickers and Syncfusion in web tests.** Our pickers run in jsdom and are tested in
+`src/features/issues/fields/fields.test.tsx`. Syncfusion components don't, so page tests mock
+`src/features/issues/fields` with the native-input fakes in `src/test/fakeFields.tsx` (which also keeps them short),
+and the List page's tests replace `ListTree` (the only TreeGrid importer) with `src/test/fakeListTree.tsx`.
+Check the real Syncfusion components by hand in a browser.
 
 `server/app.ts` holds the Hono app (`server/index.ts` only starts the server), so tests call
 it with `app.request()` and no port is opened. See `server/routes/issues.test.ts` and
@@ -1073,6 +1095,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Our own pickers.** The Syncfusion dropdowns, label input and date picker are replaced by our own `Select`, `Combobox`, `TagInput` and `DatePicker` (with `Popover`), styled with the tokens, everywhere they were used: the create dialog, the details panel, the list filters and cells, bulk edit, and the move, convert and delete-section dialogs. Syncfusion is now only used for the board, the list and the rich text editor. Removed the dependencies `@syncfusion/ej2-react-dropdowns` and `@syncfusion/ej2-react-calendars`; no new ones and no migration. Run `npm install`.
 - **Flexible hierarchy (phase 3): fast trees and conversions.** Every issue now stores its `depth` and `path` (ancestor ids), so roll-ups, ancestors and subtrees no longer walk the tree. Migrations `0016` to `0018` add and fill them; nothing else changes. Added `GET /api/issues/:id/subtree?depth=` and `POST /api/issues/:id/promote`, and `POST /api/issues/:id/move` accepts `typeId`. The list's Actions menu has Make subtask of… (it replaces Move to…), Promote and Change type…, and the board's details panel has the first two. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Flexible hierarchy (phase 2): flexible and free modes.** A hierarchy scheme now has a mode, set under "Nesting rules" on its settings page: strict (the parent is exactly one level up, as before), flexible (any level above) or free (any item under any other). Free schemes can have a max depth (1 to 50 levels of items) and depth labels, shown on board cards and in the details panel as "Review · Task". Loosening is always allowed; tightening is refused with the list of items in the way. `POST` and `PATCH /api/hierarchy-schemes` accept the new settings. Existing schemes stay strict. No migration and no new dependencies. Restart the API.
 - **Flexible hierarchy (phase 1): schemes per project.** Levels and issue types now belong to a hierarchy scheme (table `hierarchy_scheme`), and each project uses one (`project.scheme_id`). Schemes are managed at `/settings/hierarchy-schemes` (create, copy, rename, delete, edit), and a project's scheme is chosen when it's created or changed from the Projects page, mapping the types in use. Moving an item to a project on another scheme also asks for a type mapping. `/api/hierarchy-schemes` replaces `/api/hierarchy`, which is removed. Migrations `0013` to `0015` turn the existing hierarchy into the scheme "Default (Jira-style)", used by every project; nothing else changes. No new dependencies. Run `npm run db:migrate`, then restart the API.

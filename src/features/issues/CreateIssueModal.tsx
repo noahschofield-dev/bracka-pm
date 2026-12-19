@@ -363,144 +363,153 @@ export default function CreateIssueModal({
   )
 
   return (
-    <Modal open={open} onClose={requestClose} title="Create issue" width={720} footer={footer}>
+    <Modal open={open} onClose={requestClose} title="Create issue" width={1040} footer={footer}>
       <form id={FORM_ID} onSubmit={onSubmit} onKeyDown={onFormKeyDown} className="create-issue-form" noValidate>
         {formError && <p className="create-issue-form__error" role="alert">{formError}</p>}
 
-        <FormField label="Project" htmlFor="issue-project" error={errorFor('projectId')}>
-          <OptionSelect
-            id="issue-project"
-            options={projectOptions}
-            value={values.projectId}
-            onChange={onProjectChange}
-            disabled={presetParent !== undefined}
-          />
-        </FormField>
+        <div className="create-issue-form__layout">
+          {/* Main column (~3/4): the content of the issue. */}
+          <div className="create-issue-form__main">
+            <div className="create-issue-form__row">
+              <FormField label="Project" htmlFor="issue-project" error={errorFor('projectId')}>
+                <OptionSelect
+                  id="issue-project"
+                  options={projectOptions}
+                  value={values.projectId}
+                  onChange={onProjectChange}
+                  disabled={presetParent !== undefined}
+                />
+              </FormField>
 
-        <FormField label="Type" htmlFor="issue-type" error={errorFor('typeId')}>
-          {hierarchy ? (
-            <TypeSelect id="issue-type" hierarchy={hierarchy} value={values.typeId} onChange={onTypeChange} typeIds={allowedTypeIds} />
-          ) : (
-            <p className="create-issue-form__hint">Issue types couldn&apos;t be loaded. The default type will be used.</p>
-          )}
-        </FormField>
+              <FormField label="Type" htmlFor="issue-type" error={errorFor('typeId')}>
+                {hierarchy ? (
+                  <TypeSelect id="issue-type" hierarchy={hierarchy} value={values.typeId} onChange={onTypeChange} typeIds={allowedTypeIds} />
+                ) : (
+                  <p className="create-issue-form__hint">Issue types couldn&apos;t be loaded. The default type will be used.</p>
+                )}
+              </FormField>
+            </div>
 
-        <FormField label="Summary" htmlFor="issue-title" error={errorFor('title')}>
-          <input
-            ref={titleRef}
-            id="issue-title"
-            className="form-control"
-            value={values.title}
-            onChange={(e) => set('title', e.target.value)}
-            maxLength={ISSUE_TITLE_MAX}
-            required
-            placeholder="What needs to be done?"
-          />
-        </FormField>
+            <FormField label="Summary" htmlFor="issue-title" error={errorFor('title')}>
+              <input
+                ref={titleRef}
+                id="issue-title"
+                className="form-control"
+                value={values.title}
+                onChange={(e) => set('title', e.target.value)}
+                maxLength={ISSUE_TITLE_MAX}
+                required
+                placeholder="What needs to be done?"
+              />
+            </FormField>
 
-        <FormField label="Description" htmlFor="issue-description" error={errorFor('description', 'descriptionFormat')}>
-          <Suspense
-            fallback={<textarea className="form-control" aria-label="Description" placeholder="Loading editor…" disabled />}
-          >
-            <DescriptionEditor key={editorKey} id="issue-description" value="" onChange={(html) => set('description', html)} />
-          </Suspense>
-        </FormField>
+            <FormField label="Description" htmlFor="issue-description" error={errorFor('description', 'descriptionFormat')}>
+              <Suspense
+                fallback={<textarea className="form-control" aria-label="Description" placeholder="Loading editor…" disabled />}
+              >
+                <DescriptionEditor key={editorKey} id="issue-description" value="" onChange={(html) => set('description', html)} />
+              </Suspense>
+            </FormField>
+          </div>
 
-        <FormField label="Parent" htmlFor="issue-parent" error={errorFor('parentId')}>
-          {topLevel ? (
-            <p className="create-issue-form__hint">Top-level issues have no parent.</p>
-          ) : (
-            <ParentPicker
-              id="issue-parent"
-              options={parentChoices}
-              value={values.parentId}
-              onChange={(id) => set('parentId', id)}
-              disabled={!hierarchy || parentLoading || parentFailed}
-            />
-          )}
-          {parentLoading && <p className="create-issue-form__hint" role="status">Loading that project&apos;s issues…</p>}
-          {parentFailed && (
-            <p className="create-issue-form__hint">
-              Couldn&apos;t load that project&apos;s issues. You can set a parent later.
-            </p>
-          )}
-        </FormField>
+          {/* Sidebar (~1/4): the details, mostly dropdowns. */}
+          <aside className="create-issue-form__side" aria-label="Issue details">
+            <FormField label="Assignee" htmlFor="issue-assignee" error={errorFor('assigneeId')}>
+              <UserPicker
+                id="issue-assignee"
+                users={userList}
+                value={values.assigneeId}
+                onChange={(id) => set('assigneeId', id)}
+                allowClear
+                placeholder="Unassigned"
+                disabled={!peopleReady}
+              />
+              {peopleHint}
+              {currentUser && peopleReady && values.assigneeId !== currentUser.id && (
+                <button type="button" className="issue-link-button" onClick={() => set('assigneeId', currentUser.id)}>
+                  Assign to me
+                </button>
+              )}
+            </FormField>
 
-        <FormField label="Assignee" htmlFor="issue-assignee" error={errorFor('assigneeId')}>
-          <UserPicker
-            id="issue-assignee"
-            users={userList}
-            value={values.assigneeId}
-            onChange={(id) => set('assigneeId', id)}
-            allowClear
-            placeholder="Unassigned"
-            disabled={!peopleReady}
-          />
-          {peopleHint}
-          {currentUser && peopleReady && values.assigneeId !== currentUser.id && (
-            <button type="button" className="issue-link-button" onClick={() => set('assigneeId', currentUser.id)}>
-              Assign to me
-            </button>
-          )}
-        </FormField>
+            <FormField label="Reporter" htmlFor="issue-reporter" error={errorFor('reporterId')}>
+              <UserPicker
+                id="issue-reporter"
+                users={userList}
+                value={values.reporterId}
+                onChange={(id) => set('reporterId', id)}
+                allowClear={false}
+                placeholder="No reporter"
+                disabled={!peopleReady}
+              />
+              {currentUser && peopleReady && values.reporterId !== currentUser.id && (
+                <button
+                  type="button"
+                  className="issue-link-button"
+                  aria-label="Make me the reporter"
+                  onClick={() => set('reporterId', currentUser.id)}
+                >
+                  Assign to me
+                </button>
+              )}
+            </FormField>
 
-        <FormField label="Reporter" htmlFor="issue-reporter" error={errorFor('reporterId')}>
-          <UserPicker
-            id="issue-reporter"
-            users={userList}
-            value={values.reporterId}
-            onChange={(id) => set('reporterId', id)}
-            allowClear={false}
-            placeholder="No reporter"
-            disabled={!peopleReady}
-          />
-          {currentUser && peopleReady && values.reporterId !== currentUser.id && (
-            <button
-              type="button"
-              className="issue-link-button"
-              aria-label="Make me the reporter"
-              onClick={() => set('reporterId', currentUser.id)}
-            >
-              Assign to me
-            </button>
-          )}
-        </FormField>
+            <FormField label="Priority" htmlFor="issue-priority" error={errorFor('priority')}>
+              <OptionSelect
+                id="issue-priority"
+                options={priorityOptions}
+                value={values.priority}
+                onChange={(priority) => set('priority', priority)}
+              />
+            </FormField>
 
-        <FormField label="Priority" htmlFor="issue-priority" error={errorFor('priority')}>
-          <OptionSelect
-            id="issue-priority"
-            options={priorityOptions}
-            value={values.priority}
-            onChange={(priority) => set('priority', priority)}
-          />
-        </FormField>
+            <FormField label="Parent" htmlFor="issue-parent" error={errorFor('parentId')}>
+              {topLevel ? (
+                <p className="create-issue-form__hint">Top-level issues have no parent.</p>
+              ) : (
+                <ParentPicker
+                  id="issue-parent"
+                  options={parentChoices}
+                  value={values.parentId}
+                  onChange={(id) => set('parentId', id)}
+                  disabled={!hierarchy || parentLoading || parentFailed}
+                />
+              )}
+              {parentLoading && <p className="create-issue-form__hint" role="status">Loading that project&apos;s issues…</p>}
+              {parentFailed && (
+                <p className="create-issue-form__hint">
+                  Couldn&apos;t load that project&apos;s issues. You can set a parent later.
+                </p>
+              )}
+            </FormField>
 
-        <div className="create-issue-form__row">
-          <FormField label="Start date" htmlFor="issue-start-date" error={errorFor('startDate')}>
-            <DateInput id="issue-start-date" value={values.startDate} onChange={(v) => set('startDate', v)} />
-          </FormField>
-          <FormField label="Due date" htmlFor="issue-due-date" error={errorFor('dueDate')}>
-            <DateInput id="issue-due-date" value={values.dueDate} min={values.startDate} onChange={(v) => set('dueDate', v)} />
-          </FormField>
+            <FormField label="Labels" htmlFor="issue-labels" error={errorFor('labels')}>
+              <LabelsInput id="issue-labels" value={values.labels} suggestions={labels} onChange={(v) => set('labels', v)} />
+            </FormField>
+
+            <FormField label="Start date" htmlFor="issue-start-date" error={errorFor('startDate')}>
+              <DateInput id="issue-start-date" value={values.startDate} onChange={(v) => set('startDate', v)} />
+            </FormField>
+
+            <FormField label="Due date" htmlFor="issue-due-date" error={errorFor('dueDate')}>
+              <DateInput id="issue-due-date" value={values.dueDate} min={values.startDate} onChange={(v) => set('dueDate', v)} />
+            </FormField>
+
+            <FormField label="Estimate" htmlFor="issue-estimate" error={errorFor('estimate')}>
+              <input
+                id="issue-estimate"
+                className="form-control"
+                type="number"
+                min={0}
+                max={9999}
+                step={1}
+                inputMode="numeric"
+                value={values.estimate}
+                onChange={(e) => set('estimate', e.target.value)}
+              />
+            </FormField>
+          </aside>
         </div>
-
-        <FormField label="Labels" htmlFor="issue-labels" error={errorFor('labels')}>
-          <LabelsInput id="issue-labels" value={values.labels} suggestions={labels} onChange={(v) => set('labels', v)} />
-        </FormField>
-
-        <FormField label="Estimate" htmlFor="issue-estimate" error={errorFor('estimate')}>
-          <input
-            id="issue-estimate"
-            className="form-control"
-            type="number"
-            min={0}
-            max={9999}
-            step={1}
-            inputMode="numeric"
-            value={values.estimate}
-            onChange={(e) => set('estimate', e.target.value)}
-          />
-        </FormField>
 
         <p className="create-issue-form__live" role="status">{announcement}</p>
       </form>

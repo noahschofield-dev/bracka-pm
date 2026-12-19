@@ -1,0 +1,229 @@
+@use '../../styles/tokens' as *;
+
+// The closed control of every picker (Select, Combobox, TagInput, DatePicker).
+.picker {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+  width: 100%;
+  min-width: 0;
+  min-height: 39px; // the height of a .form-control
+  padding: $space-1 $space-3;
+  border: 1px solid transparent;
+  border-radius: $radius-md;
+  background: $color-gray-100;
+  color: $color-text;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover:not(:disabled, .is-disabled) {
+    background: $color-hover;
+  }
+
+  &:focus-visible,
+  &:focus-within,
+  &.is-open {
+    outline: 2px solid $color-primary;
+    outline-offset: 0;
+  }
+
+  &:disabled,
+  &.is-disabled {
+    color: $color-text-muted;
+    cursor: not-allowed;
+    opacity: 0.7;
+  }
+
+  &--tags {
+    flex-wrap: wrap;
+    gap: $space-1;
+    cursor: text;
+  }
+
+  > svg {
+    flex: none;
+  }
+
+  &__value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &.is-placeholder {
+      color: $color-text-muted;
+    }
+  }
+
+  &__input {
+    flex: 1;
+    width: 0;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-overflow: ellipsis;
+    cursor: inherit;
+
+    &::placeholder {
+      color: $color-text-muted;
+      opacity: 1;
+    }
+  }
+
+  &--tags &__input {
+    min-width: 80px;
+  }
+
+  &__caret {
+    color: $color-text-muted;
+    transition: transform 120ms ease;
+  }
+
+  &.is-open &__caret {
+    transform: rotate(180deg);
+  }
+
+  &__clear,
+  &__tag-remove {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: $radius-sm;
+    background: none;
+    color: $color-text-muted;
+    cursor: pointer;
+
+    &:hover {
+      background: $color-gray-300;
+      color: $color-ink;
+    }
+  }
+
+  &__tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 2px 2px 2px $space-2;
+    border-radius: $radius-sm;
+    background: $color-primary-tint;
+    color: $color-primary-hover;
+    font-size: 0.75rem;
+  }
+
+  &.is-disabled &__tag {
+    padding-right: $space-2;
+  }
+
+  &__tag-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  &__tag-remove {
+    width: 16px;
+    height: 16px;
+    color: inherit;
+  }
+}
+
+// The options inside a popover.
+.option-list {
+  max-height: 260px;
+  margin: 0;
+  padding: $space-1;
+  overflow-y: auto;
+  list-style: none;
+
+  &:empty {
+    display: none;
+  }
+
+  &__group {
+    padding: $space-2 $space-2 $space-1;
+    color: $color-text-muted;
+    font-size: 0.6875rem;
+    font-weight: 600;
+  }
+
+  &__option {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    padding: $space-2;
+    border-radius: $radius-sm;
+    cursor: pointer;
+
+    &.is-active {
+      background: $color-gray-100;
+    }
+
+    &.is-selected {
+      color: $color-primary;
+      font-weight: 500;
+    }
+  }
+
+  &__prefix {
+    flex: none;
+    font-weight: 600;
+  }
+
+  &__label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__detail {
+    min-width: 0;
+    overflow: hidden;
+    color: $color-text-muted;
+    font-size: 0.75rem;
+    font-weight: 400;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__check {
+    flex: none;
+    margin-left: auto;
+  }
+
+  &__checkbox {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border: 1px solid $color-gray-300;
+    border-radius: $radius-sm;
+    background: $color-bg;
+    color: $color-bg;
+  }
+
+  &__option.is-selected &__checkbox {
+    border-color: $color-primary;
+    background: $color-primary;
+  }
+
+  &__empty {
+    margin: 0;
+    padding: $space-3;
+    color: $color-text-muted;
+  }
+}

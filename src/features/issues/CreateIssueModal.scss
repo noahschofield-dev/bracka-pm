@@ -1,63 +1,40 @@
-@use '../../styles/tokens' as *;
+// Add to CreateIssueModal.scss. Jira-style two-column layout:
+// content on the left (~3/4), details sidebar on the right (~1/4).
 
-.create-issue-form {
-  display: flex;
-  flex-direction: column;
-  gap: $space-4;
-
-  &__row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: $space-4;
-  }
-
-  &__hint {
-    margin: 0;
-    color: $color-text-muted;
-    font-size: 0.8125rem;
-  }
-
-  &__error {
-    margin: 0;
-    padding: $space-2 $space-3;
-    border-radius: $radius-md;
-    background: $color-error-tint;
-    color: $color-error;
-    font-size: 0.8125rem;
-  }
-
-  &__another {
-    display: inline-flex;
-    align-items: center;
-    gap: $space-2;
-    margin-right: auto;
-    font-size: 0.8125rem;
-    color: $color-text-muted;
-  }
-
-  // Announces "BRK-n created." to screen readers without showing anything.
-  &__live {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.create-issue-form__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(220px, 1fr);
+  gap: 24px;
+  align-items: start;
 }
 
-.create-issue-discard {
+.create-issue-form__main,
+.create-issue-form__side {
   display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: space-between;
-  gap: $space-3;
-  font-size: 0.875rem;
-  color: $color-error;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0; // let the editor/selects shrink instead of overflowing the grid
+}
 
-  &__actions {
-    display: flex;
-    gap: $space-2;
+.create-issue-form__side {
+  padding-left: 24px;
+  border-left: 1px solid var(--border-color, #dfe1e6);
+}
+
+// Project + Type sit side by side at the top of the main column.
+.create-issue-form__main > .create-issue-form__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+// Narrow screens: stack, sidebar below the content.
+@media (max-width: 800px) {
+  .create-issue-form__layout {
+    grid-template-columns: 1fr;
+  }
+  .create-issue-form__side {
+    padding-left: 0;
+    border-left: 0;
   }
 }

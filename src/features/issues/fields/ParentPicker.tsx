@@ -1,10 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react'
-import { ComboBoxComponent, type FilteringEventArgs } from '@syncfusion/ej2-react-dropdowns'
-import '@syncfusion/ej2-material3-theme/styles/combo-box/index.css'
+import Combobox from '../../../components/Select/Combobox'
+import type { PickerOption } from '../../../components/Select/options'
 import IssueTypeIcon from '../../hierarchy/IssueTypeIcon'
 import { filterParentOptions, type ParentOption } from '../issueForm'
-import { nameFromLabel, useEscapeGuard } from './escapeGuard'
-import './fields.scss'
 
 export interface ParentPickerProps {
   id: string
@@ -14,57 +11,34 @@ export interface ParentPickerProps {
   disabled?: boolean
 }
 
-interface ParentItem extends ParentOption {
-  text: string
-}
-
-const toItem = (o: ParentOption): ParentItem => ({ ...o, text: `${o.key} ${o.title}` })
+const toOption = (o: ParentOption): PickerOption => ({
+  value: o.id,
+  prefix: o.key,
+  label: o.title,
+  icon: <IssueTypeIcon icon={o.typeIcon} color={o.typeColor} label={o.typeName} />,
+})
 
 /** Searchable parent picker. Matches the key or the title. */
 export default function ParentPicker({ id, options, value, onChange, disabled }: ParentPickerProps) {
-  const rootRef = useRef<HTMLDivElement>(null)
-  const guard = useEscapeGuard()
-  const initial = useMemo(() => {
-    const shown = filterParentOptions(options, '')
-    const selected = value ? options.find((o) => o.id === value) : undefined
-    if (selected && !shown.some((o) => o.id === selected.id)) shown.push(selected)
-    return shown.map(toItem)
-  }, [options, value])
-  useEffect(() => nameFromLabel(rootRef.current, id))
+  const selected = options.find((o) => o.id === value)
 
-  function onFiltering(e: FilteringEventArgs) {
-    e.preventDefaultAction = true
-    e.updateData(filterParentOptions(options, e.text).map(toItem) as unknown as { [key: string]: object }[])
+  function search(text: string) {
+    const shown = filterParentOptions(options, text)
+    // The starting list is capped, but always includes the current parent.
+    if (text.trim() === '' && selected && !shown.includes(selected)) shown.push(selected)
+    return shown.map(toOption)
   }
 
   return (
-    <div ref={rootRef} className="issue-field" {...guard}>
-      <ComboBoxComponent
-        id={id}
-        cssClass="issue-field"
-        dataSource={initial as unknown as { [key: string]: object }[]}
-        fields={{ text: 'text', value: 'id' }}
-        value={value}
-        placeholder="None"
-        allowCustom={false}
-        allowFiltering
-        showClearButton
-        enabled={!disabled}
-        popupHeight="260px"
-        noRecordsTemplate="No matching issues"
-        filtering={onFiltering}
-        itemTemplate={(item: ParentItem) => (
-          <span className="issue-field__option">
-            <IssueTypeIcon icon={item.typeIcon} color={item.typeColor} label={item.typeName} />
-            <span className="issue-field__key">{item.key}</span>
-            <span className="issue-field__title">{item.title}</span>
-          </span>
-        )}
-        change={(e) => {
-          if (e.isInteracted) onChange(typeof e.value === 'string' ? e.value : null)
-        }}
-        created={() => nameFromLabel(rootRef.current, id)}
-      />
-    </div>
+    <Combobox
+      id={id}
+      selected={selected ? toOption(selected) : null}
+      search={search}
+      onChange={onChange}
+      placeholder="None"
+      allowClear
+      emptyText="No matching issues"
+      disabled={disabled}
+    />
   )
 }

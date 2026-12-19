@@ -1,0 +1,16 @@
+@use '../../styles/tokens' as *;
+
+.popover {
+  position: fixed;
+  z-index: 1100; // above dialogs
+  display: flex;
+  flex-direction: column;
+  max-width: min(420px, calc(100vw - 16px));
+  overflow: hidden;
+  border: 1px solid $color-border;
+  border-radius: $radius-md;
+  background: $color-bg;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 12%);
+  color: $color-text;
+  font-size: 0.8125rem;
+}

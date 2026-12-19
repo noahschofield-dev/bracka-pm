@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { focusCell } from './cellUtils'
 
 interface CellEditorProps {
-  /** The id of the control inside. The hidden label points at it, which gives Syncfusion pickers their name. */
+  /** The id of the control inside. The hidden label points at it, which names it. */
   id: string
   /** The accessible name, e.g. "Status of BRK-12". */
   label: string
@@ -11,7 +11,7 @@ interface CellEditorProps {
   /** Escape (with no popup open). */
   onCancel: () => void
   commitOnEnter?: boolean
-  /** Focus left the editor (and didn't go to a Syncfusion popup). Defaults to `onCancel`. */
+  /** Focus left the editor (a picker's popup never takes focus). Defaults to `onCancel`. */
   onBlurOutside?: () => void
   /** The `<cell id>:<column>` whose display button gets focus after a keyboard Enter or Escape. */
   returnFocusTo?: string
@@ -59,7 +59,7 @@ export default function CellEditor({
     const onKey = (e: KeyboardEvent) => {
       const { onCommit, onCancel, commitOnEnter, returnFocusTo } = latest.current
       if (e.key === 'Escape') {
-        // With a popup open, Syncfusion closes just the popup and the editor stays.
+        // With a popup open, the picker closes just the popup and the editor stays.
         if (!popupWasOpen) {
           onCancel()
           if (returnFocusTo) focusCell(returnFocusTo)
@@ -73,12 +73,11 @@ export default function CellEditor({
     }
     const onFocusOut = (e: FocusEvent) => {
       const next = e.relatedTarget
-      if (next instanceof Element && (container.contains(next) || next.closest('.e-popup'))) return
-      // Focus can move to a popup item a moment later, so look again before closing.
+      if (next instanceof Element && container.contains(next)) return
+      // Focus can come back a moment later, so look again before closing.
       window.setTimeout(() => {
         if (!container.isConnected) return
-        const active = document.activeElement
-        if (active && (container.contains(active) || active.closest('.e-popup'))) return
+        if (container.contains(document.activeElement)) return
         const { onBlurOutside, onCancel } = latest.current
         ;(onBlurOutside ?? onCancel)()
       }, 0)
