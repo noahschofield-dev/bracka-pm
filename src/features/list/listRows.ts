@@ -1,7 +1,7 @@
 // Turns the loaded issues plus the search, filters and sort into the rows the tree shows.
 // Pure and linear-ish (O(n log n)): it builds a child map once. See the List view section of the README.
 import { endOfWeekDateOnly, isOverdue } from '../../../shared/dates.ts'
-import { canHaveChild, canHaveParentType, maxDepthOf, type Hierarchy, type IssueType, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import { canHaveChild, maxDepthOf, type Hierarchy, type IssueType, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
@@ -35,8 +35,6 @@ export interface ListIssueRow {
   typePosition?: number | null
   /** A child that fits the scheme's mode and max depth is possible (types for it exist, and the depth allows it). */
   canHaveChildren: boolean
-  /** False only for a type on the top level of a strict or flexible scheme: it never has a parent. */
-  canHaveParent: boolean
   status: IssueStatus
   assigneeId: string | null
   /** The name, 'Unassigned' or 'Unknown user'. */
@@ -247,7 +245,6 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
       levelIndex: found?.levelIndex ?? null,
       typePosition: found?.type.position ?? null,
       canHaveChildren: found ? canHaveChild(found.hierarchy, issue.typeId, depths?.get(issue.id) ?? 0) : false,
-      canHaveParent: found ? canHaveParentType(found.hierarchy, issue.typeId) : true,
       status: issue.status,
       assigneeId: issue.assigneeId,
       assigneeName: issue.assigneeId === null ? 'Unassigned' : (assignee?.name ?? 'Unknown user'),

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowsLeftRightIcon } from '@phosphor-icons/react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowElbowLeftUpIcon, ArrowsLeftRightIcon, TreeStructureIcon } from '@phosphor-icons/react'
 import PageButton from '../../components/Buttons/PageButton'
 import SidePanel from '../../components/SidePanel/SidePanel'
 import { depthLabelAt, findType, modeOf, parentTypes, type Hierarchy } from '../../../shared/hierarchy.ts'
@@ -56,6 +56,10 @@ interface IssueDetailsPanelProps {
   onAddChild: (parentId: string) => void
   /** Opens the "Move to another project" dialog. */
   onMoveToProject?: (id: string) => void
+  /** Opens the "Make subtask of…" dialog. Without it the button isn't shown. */
+  onMakeSubtask?: (id: string) => void
+  /** Promotes the issue one level. Never rejects: the page shows a refusal itself. Without it the button isn't shown. */
+  onPromote?: (id: string) => Promise<void>
   /** Disables every control (the open project is archived). */
   readOnly?: boolean
   /** Shows the Projects section. Without it the panel behaves as if issues were in one project only. */
@@ -87,12 +91,37 @@ export default function IssueDetailsPanel({
   onOpenIssue,
   onAddChild,
   onMoveToProject,
+  onMakeSubtask,
+  onPromote,
   readOnly: openProjectReadOnly = false,
   placement,
 }: IssueDetailsPanelProps) {
   const [saving, setSaving] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const issueId = issue?.id ?? null
+  const [promoting, setPromoting] = useState(false)
+  const [promotedTick, setPromotedTick] = useState(0)
+  const handledTick = useRef(0)
+  const makeSubtaskRef = useRef<HTMLButtonElement>(null)
+
+  // After a promote the Promote button disappears when the issue reaches the top level: focus moves
+  // to "Make subtask of…" so it isn't lost.
+  useEffect(() => {
+    if (promotedTick === 0 || handledTick.current === promotedTick || !issue) return
+    handledTick.current = promotedTick
+    if (!issue.parentId) makeSubtaskRef.current?.focus()
+  }, [promotedTick, issue])
+
+  async function promote(id: string) {
+    if (!onPromote || promoting) return
+    setPromoting(true)
+    try {
+      await onPromote(id)
+      setPromotedTick((tick) => tick + 1)
+    } finally {
+      setPromoting(false)
+    }
+  }
 
   // Errors belong to one issue: clear them when another is opened.
   useEffect(() => {
@@ -396,14 +425,35 @@ export default function IssueDetailsPanel({
             readOnly={readOnly}
           />
 
-          {onMoveToProject && !readOnly && (
+          {!readOnly && (onMakeSubtask || onPromote || onMoveToProject) && (
             <div className="issue-details__actions">
-              <PageButton
-                title="Move to another project…"
-                variant="secondary"
-                icon={<ArrowsLeftRightIcon size={14} />}
-                onClick={() => onMoveToProject(issue.id)}
-              />
+              {onMakeSubtask && (
+                <PageButton
+                  ref={makeSubtaskRef}
+                  title="Make subtask of…"
+                  variant="secondary"
+                  icon={<TreeStructureIcon size={14} />}
+                  disabled={foreign || !hierarchy}
+                  onClick={() => onMakeSubtask(issue.id)}
+                />
+              )}
+              {onPromote && issue.parentId && (
+                <PageButton
+                  title="Promote"
+                  variant="secondary"
+                  icon={<ArrowElbowLeftUpIcon size={14} />}
+                  disabled={foreign || !hierarchy || promoting}
+                  onClick={() => void promote(issue.id)}
+                />
+              )}
+              {onMoveToProject && (
+                <PageButton
+                  title="Move to another project…"
+                  variant="secondary"
+                  icon={<ArrowsLeftRightIcon size={14} />}
+                  onClick={() => onMoveToProject(issue.id)}
+                />
+              )}
             </div>
           )}
         </div>

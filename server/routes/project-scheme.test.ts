@@ -10,7 +10,7 @@ import { issue as issueTable, projectSection } from '../db/schema.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultSchemeId, resetDatabase, signUp } from '../test/helpers.ts'
 import { addToProject, archiveProject, createProject, listProjects, patchProject, switchScheme } from '../test/project-helpers.ts'
 import { addType, copyOfDefault, flatScheme, freeScheme, levelIds, mapByName, typeIds, updateScheme } from '../test/scheme-helpers.ts'
-import { createIssue, getHierarchy, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, getHierarchy, listIssues, send, withTreePaths, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
 afterAll(closeDatabase)
@@ -456,7 +456,8 @@ describe('E28: switching a large project', () => {
     for (let i = 0; i < 2000; i++) stories.push(rowFor(`Story ${i}`, ids.Story, epics[i % 500]))
     for (let i = 0; i < 2500; i++) rowFor(`Sub ${i}`, ids['Sub-task'], stories[i % 2000])
     expect(rows).toHaveLength(5000)
-    for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(rows.slice(i, i + 500))
+    const treeRows = withTreePaths(rows)
+    for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(treeRows.slice(i, i + 500))
 
     const target = await getHierarchy(cookie, copy.id)
     const start = performance.now()

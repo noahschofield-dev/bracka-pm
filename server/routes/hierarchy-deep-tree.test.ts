@@ -1,13 +1,14 @@
 // E10 of the "Flexible and free modes" spec: a deep tree and a wide parent in a free scheme.
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import { computeRollups } from '../../shared/rollup.ts'
 import type { Issue } from '../../shared/issue.ts'
 import { api, body, closeDatabase, resetDatabase, signUp } from '../test/helpers.ts'
 import { createProject } from '../test/project-helpers.ts'
 import { addType, freeScheme, levelIds, typeIds } from '../test/scheme-helpers.ts'
-import { createIssue, getHierarchy, listIssues, send } from '../test/tree-helpers.ts'
+import { createIssue, getHierarchy, listIssues, send, expectTreeConsistent } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
+afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
 describe('E10: deep and wide trees', () => {

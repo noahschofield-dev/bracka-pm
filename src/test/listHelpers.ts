@@ -20,6 +20,8 @@ export function spyActions(): { [K in keyof ListCellActions]: ReturnType<typeof 
     submitQuickAdd: vi.fn(async () => {}),
     moveStep: vi.fn(),
     openMoveTo: vi.fn(),
+    promote: vi.fn(),
+    openChangeType: vi.fn(),
     openMoveToProject: vi.fn(),
     addChild: vi.fn(),
     showError: vi.fn(),

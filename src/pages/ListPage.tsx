@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router'
 import PageButton from '../components/Buttons/PageButton'
 import PageHeader from '../components/PageHeader/PageHeader'
 import { listedSchemes, schemeById, schemeOfType } from '../features/hierarchy/schemes'
+import { findType } from '../../shared/hierarchy.ts'
 import BulkBar from '../features/list/BulkBar'
 import BulkEditModal from '../features/list/BulkEditModal'
 import { createIssue } from '../features/issues/api'
@@ -12,7 +13,8 @@ import { useIssueLookups } from '../features/issues/useIssueLookups'
 import { useIssues } from '../features/issues/useIssues'
 import ListToolbar from '../features/list/ListToolbar'
 import ListTree, { type ListTreeHandle } from '../features/list/ListTree'
-import MoveIssueModal from '../features/list/MoveIssueModal'
+import ConvertIssueModal, { type ConvertChange, type ConvertKind } from '../features/issues/ConvertIssueModal'
+import { planPromote } from '../features/issues/conversions'
 import {
   DEFAULT_COLUMN_STATE,
   setColumnOrder,
@@ -35,6 +37,7 @@ import { todayDateOnly } from '../../shared/dates.ts'
 import {
   BULK_ISSUES_MAX,
   type BulkIssueUpdate,
+  type Issue,
   type IssueUpdate,
   type MoveIssueBody,
   type MoveToProjectBody,
@@ -53,6 +56,8 @@ type PageHandlers = Pick<
   | 'submitQuickAdd'
   | 'moveStep'
   | 'openMoveTo'
+  | 'promote'
+  | 'openChangeType'
   | 'openMoveToProject'
   | 'addChild'
   | 'showError'
@@ -80,6 +85,8 @@ function makeActions(store: ListStore, handlers: { current: PageHandlers | null 
     submitQuickAdd: () => page().submitQuickAdd(),
     moveStep: (id, direction) => page().moveStep(id, direction),
     openMoveTo: (id) => page().openMoveTo(id),
+    promote: (id) => page().promote(id),
+    openChangeType: (id) => page().openChangeType(id),
     openMoveToProject: (id) => page().openMoveToProject(id),
     addChild: (parentId) => page().addChild(parentId),
     showError: (message) => page().showError(message),
@@ -99,19 +106,20 @@ const NO_ACTIONS: ListCellActions = {
   submitQuickAdd: async () => {},
   moveStep: NO_OP,
   openMoveTo: NO_OP,
+  promote: NO_OP,
+  openChangeType: NO_OP,
   openMoveToProject: NO_OP,
   addChild: NO_OP,
   showError: NO_OP,
 }
 
-type MoveHow = 'up' | 'down' | 'drop' | 'menu' | 'modal'
+type MoveHow = 'up' | 'down' | 'drop' | 'menu' | 'modal' | 'promote'
 
 export default function ListPage() {
   const project = useCurrentProject()
   const { projects } = useProjects()
-  const { issues, loading, error, reload, addIssue, updateIssue, moveIssue, moveToProject, bulkUpdate } = useIssues(
-    project.id,
-  )
+  const { issues, loading, error, reload, addIssue, updateIssue, moveIssue, promoteIssue, moveToProject, bulkUpdate } =
+    useIssues(project.id)
   // An archived project can be read but not changed.
   const readOnly = project.archivedAt !== null
   const { schemes, hierarchyError, users, usersError, labels, addLabels, currentUser } = useIssueLookups()
@@ -143,6 +151,7 @@ export default function ListPage() {
   // Parents where "Add child issue" was chosen: they get an add row even with no children yet.
   const [addingUnder, setAddingUnder] = useState<ReadonlySet<string>>(() => new Set())
   const [moveId, setMoveId] = useState<string | null>(null)
+  const [moveKind, setMoveKind] = useState<ConvertKind>('subtask')
   const [moveOpen, setMoveOpen] = useState(false)
   const [moveProjectId, setMoveProjectId] = useState<string | null>(null)
   const [moveProjectOpen, setMoveProjectOpen] = useState(false)
@@ -262,31 +271,49 @@ export default function ListPage() {
     }
   }
 
-  /** Returns false when the call was ignored (a move is already running). Throws for the dialog on failure. */
-  async function runMove(id: string, body: MoveIssueBody, how: MoveHow): Promise<boolean> {
+  /**
+   * Runs one change that moves or retypes an issue, one at a time. `save` makes the request and returns the
+   * server's copy. Returns false when the call was ignored (another is running). Throws for the dialog on failure.
+   */
+  async function runChange(id: string, how: MoveHow, save: (before: Issue | undefined) => Promise<Issue>): Promise<boolean> {
     if (store.get().moving) return false
     store.set({ moving: true })
     try {
       const before = issuesById.get(id)
-      // An item listed here from another project is ordered in this project, not in its home project.
-      const saved = await moveIssue(id, before && before.projectId !== project.id ? { ...body, projectId: project.id } : body)
+      const saved = await save(before)
       pin(id)
       const code = codeOf(id)
       if (saved.parentId) expand(saved.parentId)
+      let message: string
       if (before && before.parentId !== saved.parentId) {
-        setAnnouncement(saved.parentId ? `Moved ${code} under ${codeOf(saved.parentId)}.` : `Moved ${code} to the top level.`)
+        message = saved.parentId ? `Moved ${code} under ${codeOf(saved.parentId)}.` : `Moved ${code} to the top level.`
+      } else if (before && before.typeId !== saved.typeId && how === 'modal' && moveKind === 'type') {
+        message = `Changed ${code}.`
       } else {
-        setAnnouncement(how === 'up' ? `Moved ${code} up.` : how === 'down' ? `Moved ${code} down.` : `Moved ${code}.`)
+        message = how === 'up' ? `Moved ${code} up.` : how === 'down' ? `Moved ${code} down.` : `Moved ${code}.`
       }
+      if (before && before.typeId !== saved.typeId) {
+        const name = findType(schemeOfType(schemes, saved.typeId) ?? { levels: [] }, saved.typeId)?.type.name
+        if (name) message += ` Its type is now ${name}.`
+      }
+      setAnnouncement(message)
       if (how !== 'drop') treeRef.current?.focusRowAction(id)
       return true
     } catch (err) {
       if (how === 'modal') throw err
-      setAlert(`Couldn't move ${codeOf(id)}: ${errorText(err, 'Unknown error')}`)
+      setAlert(`Couldn't ${how === 'promote' ? 'promote' : 'move'} ${codeOf(id)}: ${errorText(err, 'Unknown error')}`)
       return false
     } finally {
       store.set({ moving: false })
     }
+  }
+
+  /** Returns false when the call was ignored (a move is already running). Throws for the dialog on failure. */
+  function runMove(id: string, body: MoveIssueBody, how: MoveHow): Promise<boolean> {
+    // An item listed here from another project is ordered in this project, not in its home project.
+    return runChange(id, how, (before) =>
+      moveIssue(id, before && before.projectId !== project.id ? { ...body, projectId: project.id } : body),
+    )
   }
 
   async function submitQuickAdd() {
@@ -361,7 +388,41 @@ export default function ListPage() {
 
   function openMoveTo(id: string) {
     setMoveId(id)
+    setMoveKind('subtask')
     setMoveOpen(true)
+  }
+
+  function openChangeType(id: string) {
+    setMoveId(id)
+    setMoveKind('type')
+    setMoveOpen(true)
+  }
+
+  /** Promote at once when the type fits, otherwise ask for a type, or say why it can't be done. */
+  function promote(id: string) {
+    const issue = issuesById.get(id)
+    const issueHierarchy = issue ? schemeOfType(schemes, issue.typeId) : null
+    if (!issue || !issueHierarchy || store.get().moving) return
+    const plan = planPromote(issues, issueHierarchy, issue)
+    if (plan.kind === 'refused') setAlert(plan.reason)
+    else if (plan.kind === 'now') void runChange(id, 'promote', () => promoteIssue(id, {}))
+    else {
+      setMoveId(id)
+      setMoveKind('promote')
+      setMoveOpen(true)
+    }
+  }
+
+  /** The dialog's choice: a new parent (with or without a type), or only a new type. */
+  async function onConvert(change: ConvertChange) {
+    if (!moveId) return
+    const saveChange = (): Promise<Issue> =>
+      change.parentId !== undefined
+        ? moveIssue(moveId, { parentId: change.parentId, ...(change.typeId ? { typeId: change.typeId } : {}) })
+        : moveKind === 'promote'
+          ? promoteIssue(moveId, change.typeId ? { typeId: change.typeId } : {})
+          : updateIssue(moveId, { typeId: change.typeId })
+    if (await runChange(moveId, 'modal', saveChange)) setMoveOpen(false)
   }
 
   function openMoveToProject(id: string) {
@@ -398,6 +459,8 @@ export default function ListPage() {
       submitQuickAdd,
       moveStep,
       openMoveTo,
+      promote,
+      openChangeType,
       openMoveToProject,
       addChild,
       showError,
@@ -505,16 +568,14 @@ export default function ListPage() {
         )}
       </div>
       <div className="visually-hidden" role="status">{announcement}</div>
-      <MoveIssueModal
+      <ConvertIssueModal
         open={moveOpen}
+        kind={moveKind}
         issue={moveIssueRow}
         issues={issues}
         hierarchy={moveIssueRow ? schemeOfType(schemes, moveIssueRow.typeId) : null}
         onClose={() => setMoveOpen(false)}
-        onMove={async (parentId) => {
-          if (!moveId) return
-          if (await runMove(moveId, { parentId }, 'modal')) setMoveOpen(false)
-        }}
+        onSubmit={onConvert}
       />
       <MoveToProjectModal
         open={moveProjectOpen}

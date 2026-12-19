@@ -7,6 +7,7 @@ import type {
   MoveIssueBody,
   MoveToProjectBody,
   MoveToProjectResult,
+  PromoteIssueBody,
 } from '../../../shared/issue.ts'
 import {
   addIssueToProject,
@@ -14,6 +15,7 @@ import {
   listIssues,
   moveIssue as saveMove,
   moveIssueToProject as saveMoveToProject,
+  promoteIssue as savePromote,
   removeIssueFromProject,
   setIssueSection,
   updateIssue as saveIssue,
@@ -111,6 +113,16 @@ export function useIssues(projectId: string) {
   const moveIssue = useCallback(
     async (id: string, body: MoveIssueBody): Promise<Issue> => {
       const saved = await saveMove(id, body)
+      replaceIssues([saved])
+      return saved
+    },
+    [replaceIssues],
+  )
+
+  /** Not optimistic, like moveIssue. On failure the state is unchanged and the error is rethrown. */
+  const promoteIssue = useCallback(
+    async (id: string, body: PromoteIssueBody): Promise<Issue> => {
+      const saved = await savePromote(id, body)
       replaceIssues([saved])
       return saved
     },
@@ -253,6 +265,7 @@ export function useIssues(projectId: string) {
     updateIssue,
     moveIssueStatus,
     moveIssue,
+    promoteIssue,
     moveToProject,
     addToProject,
     removeFromProject,

@@ -1,13 +1,14 @@
 // Flexible and free hierarchy modes, and the max depth: E2 to E9 and E11 to E14 of the
 // "Flexible and free modes" spec (Phase 2 of "Flexible hierarchy").
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import { api, body, closeDatabase, resetDatabase, signUp } from '../test/helpers.ts'
 import { createProject } from '../test/project-helpers.ts'
 import { addType, copyOfDefault, freeScheme, levelIds, typeIds, updateScheme } from '../test/scheme-helpers.ts'
-import { createIssue, getHierarchy, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, getHierarchy, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
+afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
 const post = (cookie: string, path: string, payload: unknown) => api(path, { ...send('POST', payload), cookie })

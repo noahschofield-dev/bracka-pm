@@ -5,6 +5,8 @@ import PageButton from '../components/Buttons/PageButton'
 import KanbanBoard from '../components/KanbanBoard/KanbanBoard'
 import PageHeader from '../components/PageHeader/PageHeader'
 import { listedSchemes, schemeOfType } from '../features/hierarchy/schemes'
+import ConvertIssueModal, { type ConvertChange } from '../features/issues/ConvertIssueModal'
+import { planPromote } from '../features/issues/conversions'
 import CreateIssueModal from '../features/issues/CreateIssueModal'
 import IssueDetailsPanel from '../features/issues/IssueDetailsPanel'
 import MoveToProjectModal from '../features/issues/MoveToProjectModal'
@@ -12,6 +14,7 @@ import { useCurrentProject, useProjects } from '../features/projects/projectsCon
 import { useIssueLookups } from '../features/issues/useIssueLookups'
 import { useIssues } from '../features/issues/useIssues'
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut'
+import { findType } from '../../shared/hierarchy.ts'
 import type { Issue, MoveToProjectBody } from '../../shared/issue.ts'
 import { computeRollups } from '../../shared/rollup.ts'
 import { readGroupBy, writeGroupBy, type GroupBy } from './boardPrefs'
@@ -28,6 +31,8 @@ export default function BoardPage() {
     addIssue,
     updateIssue,
     moveIssueStatus,
+    moveIssue,
+    promoteIssue,
     moveToProject,
     addToProject,
     removeFromProject,
@@ -48,6 +53,10 @@ export default function BoardPage() {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [moveId, setMoveId] = useState<string | null>(null)
   const [moveOpen, setMoveOpen] = useState(false)
+  // The "Make subtask of…" / "Promote" dialog.
+  const [convertId, setConvertId] = useState<string | null>(null)
+  const [convertKind, setConvertKind] = useState<'subtask' | 'promote'>('subtask')
+  const [convertOpen, setConvertOpen] = useState(false)
   // Shown after an issue is created in, or moved to, another project.
   const [notice, setNotice] = useState<{ text: string; to: string } | null>(null)
   const boardRef = useRef<HTMLDivElement>(null)
@@ -79,6 +88,59 @@ export default function BoardPage() {
       if (target) setNotice({ text: `${issue.key} was created in ${target.name}.`, to: `/p/${target.key}/board` })
     }
     if (!keepOpen) setCreateOpen(false)
+  }
+
+  function openMakeSubtask(id: string) {
+    setConvertId(id)
+    setConvertKind('subtask')
+    setConvertOpen(true)
+  }
+
+  /** Says what changed, in the board's notice (the issue stays open in the panel). */
+  function reportConversion(before: Issue, saved: Issue) {
+    const parent = saved.parentId ? issues.find((issue) => issue.id === saved.parentId) : undefined
+    let text = saved.parentId ? `${saved.key} is now under ${parent?.key ?? 'its new parent'}.` : `${saved.key} is now at the top level.`
+    if (before.typeId !== saved.typeId) {
+      const name = findType(schemeOfType(schemes, saved.typeId) ?? { levels: [] }, saved.typeId)?.type.name
+      if (name) text += ` Its type is now ${name}.`
+    }
+    setNotice({ text, to: '' })
+  }
+
+  /** Promote from the panel: at once when the type fits, through the dialog when it must change. Never rejects. */
+  async function onPromote(id: string) {
+    const issue = issues.find((other) => other.id === id)
+    const issueHierarchy = issue ? schemeOfType(schemes, issue.typeId) : null
+    if (!issue || !issueHierarchy) return
+    const plan = planPromote(issues, issueHierarchy, issue)
+    if (plan.kind === 'refused') {
+      setError(plan.reason)
+    } else if (plan.kind === 'now') {
+      setError(null)
+      try {
+        reportConversion(issue, await promoteIssue(id, {}))
+      } catch (err) {
+        setError(`Couldn't promote ${issue.key}: ${err instanceof Error ? err.message : 'Unknown error'}`)
+      }
+    } else {
+      setConvertId(id)
+      setConvertKind('promote')
+      setConvertOpen(true)
+    }
+  }
+
+  async function onConvert(change: ConvertChange) {
+    const before = issues.find((issue) => issue.id === convertId)
+    if (!convertId || !before) return
+    const typeBody = change.typeId ? { typeId: change.typeId } : {}
+    const saved =
+      change.parentId !== undefined
+        ? await moveIssue(convertId, { parentId: change.parentId, ...typeBody })
+        : convertKind === 'promote'
+          ? await promoteIssue(convertId, typeBody)
+          : await updateIssue(convertId, { typeId: change.typeId })
+    setConvertOpen(false)
+    reportConversion(before, saved)
   }
 
   function openMoveToProject(id: string) {
@@ -220,6 +282,8 @@ export default function BoardPage() {
         onOpenIssue={openDetails}
         onAddChild={(parentId) => openCreate(parentId)}
         onMoveToProject={openMoveToProject}
+        onMakeSubtask={openMakeSubtask}
+        onPromote={onPromote}
         readOnly={readOnly}
         placement={{
           projects,
@@ -228,6 +292,19 @@ export default function BoardPage() {
           onRemove: onRemoveFromProject,
           onSetSection: setSection,
         }}
+      />
+      <ConvertIssueModal
+        open={convertOpen}
+        kind={convertKind}
+        issue={issues.find((issue) => issue.id === convertId) ?? null}
+        issues={issues}
+        hierarchy={
+          issues.find((issue) => issue.id === convertId)
+            ? schemeOfType(schemes, issues.find((issue) => issue.id === convertId)!.typeId)
+            : null
+        }
+        onClose={() => setConvertOpen(false)}
+        onSubmit={onConvert}
       />
       <MoveToProjectModal
         open={moveOpen}

@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 import {
   brokenLinks,
   canHaveChild,
-  canHaveParentType,
   childTypes,
   defaultChildType,
   depthLabelAt,
   depthLimitRefusal,
+  fittingTypes,
   levelIndexByType,
   maxDepthOf,
   modeOf,
@@ -275,40 +275,43 @@ describe('depthLabelAt', () => {
   })
 })
 
-describe('S2: canHaveParentType', () => {
-  it('strict and flexible: a top-level type has no parent, every other known type does', () => {
-    for (const h of [strict, flexible]) {
-      expect(canHaveParentType(h, 'epic')).toBe(false)
-      expect(canHaveParentType(h, 'story')).toBe(true)
-      expect(canHaveParentType(h, 'task')).toBe(true)
-      expect(canHaveParentType(h, 'sub')).toBe(true)
+describe('fittingTypes', () => {
+  it('top level: every type fits when there are no children, in every mode', () => {
+    for (const h of [strict, flexible, free]) {
+      expect(names(fittingTypes(h, null, []))).toEqual(['epic', 'story', 'task', 'sub'])
     }
   })
 
-  it('a scheme without a mode behaves as strict', () => {
-    expect(canHaveParentType({ levels }, 'epic')).toBe(false)
-    expect(canHaveParentType({ levels }, 'story')).toBe(true)
+  it('strict: under an epic only the level directly below; the next level is empty so nothing fits under a story', () => {
+    expect(names(fittingTypes(strict, 'epic', []))).toEqual(['story', 'task'])
+    expect(names(fittingTypes(strict, 'story', []))).toEqual([])
+    expect(names(fittingTypes(strict, 'sub', []))).toEqual([])
   })
 
-  it('free: every known type can have a parent, the top-level one too', () => {
-    for (const id of ['epic', 'story', 'task', 'sub']) expect(canHaveParentType(free, id)).toBe(true)
+  it('flexible: under a parent any type on a lower level; the same or a higher level never', () => {
+    expect(names(fittingTypes(flexible, 'epic', []))).toEqual(['story', 'task', 'sub'])
+    expect(names(fittingTypes(flexible, 'story', []))).toEqual(['sub'])
+    expect(names(fittingTypes(flexible, 'sub', []))).toEqual([])
   })
 
-  it('an unknown type can have a parent in every mode', () => {
-    for (const h of [strict, flexible, free]) expect(canHaveParentType(h, 'nope')).toBe(true)
+  it('free: every type fits under any parent', () => {
+    expect(names(fittingTypes(free, 'sub', []))).toEqual(['epic', 'story', 'task', 'sub'])
+    expect(names(fittingTypes(free, 'epic', ['sub', 'epic']))).toEqual(['epic', 'story', 'task', 'sub'])
   })
 
-  it('an empty level above does not change the answer', () => {
-    // "sub" sits right below the empty level L2.
-    expect(typesOnLevelAbove(strict, 'sub')).toEqual([])
-    for (const h of [strict, flexible, free]) expect(canHaveParentType(h, 'sub')).toBe(true)
-    const emptyTop: Hierarchy = {
-      levels: [
-        { id: 'A', name: 'A', position: 0, types: [] },
-        { id: 'B', name: 'B', position: 1, types: [type('b', 'B', 0)] },
-      ],
-      mode: 'strict',
-    }
-    expect(canHaveParentType(emptyTop, 'b')).toBe(true)
+  it('children: only types whose level can still hold every child', () => {
+    expect(names(fittingTypes(flexible, null, ['sub']))).toEqual(['epic', 'story', 'task'])
+    expect(names(fittingTypes(flexible, 'epic', ['sub']))).toEqual(['story', 'task'])
+    expect(names(fittingTypes(flexible, null, ['story']))).toEqual(['epic'])
+    expect(names(fittingTypes(strict, null, ['story']))).toEqual(['epic'])
+    expect(names(fittingTypes(strict, null, ['sub']))).toEqual([])
+  })
+
+  it('unknown types: an unknown parent or child fits nothing, except in free mode', () => {
+    expect(fittingTypes(strict, 'nope', [])).toEqual([])
+    expect(fittingTypes(flexible, 'nope', [])).toEqual([])
+    expect(names(fittingTypes(strict, null, ['nope']))).toEqual([])
+    expect(names(fittingTypes(flexible, null, ['nope']))).toEqual([])
+    expect(names(fittingTypes(free, 'nope', ['nope']))).toEqual(['epic', 'story', 'task', 'sub'])
   })
 })

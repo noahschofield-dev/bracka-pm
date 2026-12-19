@@ -87,6 +87,7 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
       id: issue.id,
       number: issue.number,
       parentId: issue.parentId,
+      depth: issue.depth,
       projectId: issue.projectId,
       projectKey: project.key,
       projectName: project.name,
@@ -118,17 +119,12 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     )
   }
 
-  // The whole subtree, cycle-safe, ordered by depth and then rank so the root gets the lowest number.
+  // The whole subtree (read through `path`), ordered by depth and then rank so the root gets the lowest number.
   const tree = await tx.execute<{ id: string }>(sql`
-    with recursive tree(id, depth) as (
-      select i.id, 0 from issue i where i.id = ${id}::uuid
-      union all
-      select c.id, t.depth + 1 from tree t join issue c on c.parent_id = t.id
-    ) cycle id set is_cycle using path
     select i.id
-    from tree t join issue i on i.id = t.id
-    where not t.is_cycle
-    order by t.depth, i.rank collate "C", i.id
+    from issue i
+    where i.id = ${id}::uuid or i.path @> array[${id}::uuid]
+    order by i.depth, i.rank collate "C", i.id
   `)
   const ids = tree.rows.map((row) => row.id)
 
@@ -153,7 +149,7 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     const mapping = await checkTypeMapping(tx, {
       usage,
       childWhere: sql`c.id <> ${id}::uuid and c.id in (${subtree})`,
-      rootWhere: sql`r.id = ${id}::uuid`,
+      depthScope: { within: sql`i.id = ${id}::uuid or i.path @> array[${id}::uuid]`, rootDepth: current.depth },
       target: targetScheme,
       typeMap: body.typeMap,
       action: `Can't move ${key} to ${target.name}`,
@@ -207,6 +203,8 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
             : sql`issue.type_id`
         },
         parent_id = case when issue.id = ${id}::uuid then null else issue.parent_id end,
+        path = issue.path[(${current.depth}::int + 1):],
+        depth = issue.depth - ${current.depth}::int,
         section_id = case when issue.id = ${id}::uuid then ${sectionId}::uuid else issue.section_id end,
         rank = case when issue.id = ${id}::uuid and ${takenRank}::text is not null then ${takenRank}::text else issue.rank end
     from (values ${values}) as v(id, number)

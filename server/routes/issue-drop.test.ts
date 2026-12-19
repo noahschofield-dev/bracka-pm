@@ -1,9 +1,10 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import { api, body, closeDatabase, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
-import { createIssue, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
+afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
 const move = (cookie: string, id: string, payload: unknown) =>

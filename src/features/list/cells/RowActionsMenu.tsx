@@ -26,6 +26,7 @@ function IssueActions({ row, store }: IssueCellProps) {
   const readOnly = useListStore(store, (s) => s.readOnly)
   const hasPrevious = useListStore(store, (s) => s.neighbours.get(row.id)?.previousId != null)
   const hasNext = useListStore(store, (s) => s.neighbours.get(row.id)?.nextId != null)
+  const hasParent = useListStore(store, (s) => s.issuesById.get(row.id)?.parentId != null)
 
   const items: MenuItem[] = []
   const { actions } = store.get()
@@ -47,19 +48,31 @@ function IssueActions({ row, store }: IssueCellProps) {
     title: stepTitle,
     onSelect: () => actions.moveStep(row.id, 'down'),
   })
-  const topLevel = !row.canHaveParent
+  const typesTitle = hierarchyLoaded ? undefined : "Issue types couldn't be loaded"
   items.push({
     id: 'move-to',
-    label: 'Move to…',
-    disabled: row.foreign || topLevel || !hierarchyLoaded || moving,
+    label: 'Make subtask of…',
+    disabled: row.foreign || !hierarchyLoaded || moving,
+    title: row.foreign ? 'Open it in its own project to change its parent' : typesTitle,
+    onSelect: () => actions.openMoveTo(row.id),
+  })
+  items.push({
+    id: 'promote',
+    label: 'Promote',
+    disabled: row.foreign || !hasParent || !hierarchyLoaded || moving,
     title: row.foreign
       ? 'Open it in its own project to change its parent'
-      : topLevel
-        ? 'Top-level issues have no parent'
-        : hierarchyLoaded
-          ? undefined
-          : "Issue types couldn't be loaded",
-    onSelect: () => actions.openMoveTo(row.id),
+      : !hasParent
+        ? 'Already at the top level'
+        : typesTitle,
+    onSelect: () => actions.promote(row.id),
+  })
+  items.push({
+    id: 'change-type',
+    label: 'Change type…',
+    disabled: !hierarchyLoaded,
+    title: typesTitle,
+    onSelect: () => actions.openChangeType(row.id),
   })
   items.push({
     id: 'move-to-project',

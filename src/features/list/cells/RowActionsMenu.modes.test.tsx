@@ -19,26 +19,11 @@ const openMenu = async () => {
 const item = (name: string) => screen.getByRole('menuitem', { name })
 
 describe('RowActionsMenu: free and flexible schemes', () => {
-  it('E30: a row that can have a parent has "Move to…" enabled, even on the first level', async () => {
-    const { store, row } = setup({ levelIndex: 0, canHaveParent: true })
+  it('E30: "Make subtask of…" is enabled for every row, even on the first level', async () => {
+    const { store, row } = setup({ levelIndex: 0 })
     render(<RowActionsMenu row={row} store={store} />)
     await openMenu()
-    expect(item('Move to…')).not.toHaveAttribute('aria-disabled', 'true')
-  })
-
-  it('E30: a row that cannot have a parent has "Move to…" disabled with the top-level hint', async () => {
-    const { store, row } = setup({ levelIndex: 0, canHaveParent: false })
-    render(<RowActionsMenu row={row} store={store} />)
-    await openMenu()
-    expect(item('Move to…')).toHaveAttribute('aria-disabled', 'true')
-    expect(item('Move to…')).toHaveAttribute('title', 'Top-level issues have no parent')
-  })
-
-  it('E30: a lower-level row cannot be told apart from today: Move to… is enabled', async () => {
-    const { store, row } = setup({ levelIndex: 2, canHaveParent: true })
-    render(<RowActionsMenu row={row} store={store} />)
-    await openMenu()
-    expect(item('Move to…')).not.toHaveAttribute('aria-disabled', 'true')
+    expect(item('Make subtask of…')).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('E31: "Add child issue" follows canHaveChildren', async () => {

@@ -21,7 +21,11 @@ export interface ListCellActions {
   closeQuickAdd(): void
   submitQuickAdd(): Promise<void>
   moveStep(id: string, direction: 'up' | 'down'): void
+  /** "Make subtask of…": opens the dialog. */
   openMoveTo(id: string): void
+  /** Promotes the issue one level: at once when its type fits, otherwise through the dialog. */
+  promote(id: string): void
+  openChangeType(id: string): void
   openMoveToProject(id: string): void
   addChild(parentId: string): void
   showError(message: string): void

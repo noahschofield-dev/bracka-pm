@@ -27,35 +27,6 @@ function build(issues: Issue[], hierarchies: Hierarchy[], o: Partial<BuildListRo
 const rowsOf = (rows: ListRow[]) => rows.filter((r): r is ListIssueRow => r.kind === 'issue')
 const get = (rows: ListRow[], id: string) => rowsOf(rows).find((r) => r.id === id)!
 
-describe('E30: canHaveParent', () => {
-  it('false for a top-level type in strict and flexible schemes, true in free', () => {
-    const strictEpic = makeIssue({ id: 'se', typeId: 't-epic' })
-    const flexEpic = makeIssue({ id: 'fe', typeId: 't4-epic' })
-    const freeTask = makeIssue({ id: 'ft', typeId: 't3-task' })
-    const { rows } = build([strictEpic, flexEpic, freeTask], [scheme, flexibleScheme, freeScheme])
-    expect(get(rows, 'se').canHaveParent).toBe(false)
-    expect(get(rows, 'fe').canHaveParent).toBe(false)
-    expect(get(rows, 'ft').canHaveParent).toBe(true)
-  })
-
-  it('true for lower-level types in strict and flexible schemes', () => {
-    const story = makeIssue({ id: 'st', typeId: 't-story' })
-    const sub = makeIssue({ id: 'sb', typeId: 't4-sub' })
-    const { rows } = build([story, sub], [scheme, flexibleScheme])
-    expect(get(rows, 'st').canHaveParent).toBe(true)
-    expect(get(rows, 'sb').canHaveParent).toBe(true)
-  })
-
-  it('a free scheme with several levels: even its top-level types can have a parent', () => {
-    const multi: Hierarchy = {
-      ...freeScheme,
-      levels: [{ id: 'U', name: 'Upper', position: 0, types: [{ ...freeScheme.levels[0].types[0], id: 'tu', levelId: 'U' }] }, ...freeScheme.levels],
-    }
-    const { rows } = build([makeIssue({ id: 'u', typeId: 'tu' })], [multi])
-    expect(get(rows, 'u')).toMatchObject({ levelIndex: 0, canHaveParent: true })
-  })
-})
-
 describe('E31: canHaveChildren and add rows', () => {
   it('free without a limit: every item can have children, and the add rows show', () => {
     const a = makeIssue({ id: 'a', typeId: 't3-task' })
@@ -113,8 +84,8 @@ describe('E34: each item follows its home scheme', () => {
     const foreignFree = makeIssue({ id: 'ff', typeId: 't3-task', projectId: 'p-ops', extraProjects: [] })
     const strictSub = makeIssue({ id: 'ss', typeId: 't-sub' })
     const { rows } = build([foreignFree, strictSub], [scheme, freeScheme], { projectId: 'p-ops' })
-    expect(get(rows, 'ff')).toMatchObject({ canHaveChildren: true, canHaveParent: true })
-    expect(get(rows, 'ss')).toMatchObject({ canHaveChildren: false, canHaveParent: true })
+    expect(get(rows, 'ff')).toMatchObject({ canHaveChildren: true })
+    expect(get(rows, 'ss')).toMatchObject({ canHaveChildren: false })
   })
 
   it('a max depth of one scheme does not limit the items of another', () => {

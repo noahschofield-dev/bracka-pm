@@ -30,7 +30,8 @@ import { issueKey } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { hierarchyLevel, hierarchyScheme, issue, issueProject, issueType, project, projectSection } from '../db/schema.ts'
-import { conflictsFor, getAncestors, rankOrder, subtreeLevels, type Executor, type IssueRow } from './queries.ts'
+import { conflictsFor, rankOrder, subtreeLevels, type Executor, type IssueRow } from './queries.ts'
+import { lockForReparent, positionUnder, rebaseDescendants, samePosition, type TreePosition } from './tree.ts'
 
 /** The Postgres advisory lock that serializes every hierarchy and tree write. */
 export const HIERARCHY_LOCK_KEY = 7_203_117
@@ -254,27 +255,25 @@ export function assertParentAllowed(
 }
 
 /**
- * I17: with a max depth, the tree under `parentId` must stay within it. `subjectId` is the issue being
+ * I17: with a max depth, the tree under `parent` must stay within it. `subjectId` is the issue being
  * moved (its subtree counts). Without a max depth this returns without a query.
  */
 export async function assertDepthAllowed(
   executor: Executor,
   h: Hierarchy,
-  parentId: string,
+  parent: { depth: number },
   subjectId?: string,
 ): Promise<void> {
   if (maxDepthOf(h) === null) return
-  const parentLevel = (await getAncestors(executor, parentId)).length + 1
+  const parentLevel = parent.depth + 1
   const below = subjectId ? await subtreeLevels(executor, subjectId) : 1
   const refusal = depthLimitRefusal(h, parentLevel + below)
   if (refusal) throw ruleError(refusal, 'parentId')
 }
 
-/** An issue can't be its own parent or sit under one of its own descendants. */
-export async function assertNoCycle(executor: Executor, subject: KeyedIssueRow, parentId: string): Promise<void> {
-  const cycle =
-    parentId === subject.id || (await getAncestors(executor, parentId)).some((a) => a.id === subject.id)
-  if (cycle) {
+/** An issue can't be its own parent or sit under one of its own descendants. Reads the parent's path. */
+export function assertNoCycle(subject: KeyedIssueRow, parent: IssueRow): void {
+  if (parent.id === subject.id || parent.path.includes(subject.id)) {
     throw ruleError(
       `${issueKey(subject.projectKey, subject.number)} can't be its own parent or sit under one of its own descendants.`,
       'parentId',
@@ -314,7 +313,7 @@ export async function sectionForParent(
 ): Promise<string | null> {
   if (parentId !== null) return null
   if (current.parentId === null) return current.sectionId
-  const [root] = await getAncestors(executor, current.id)
+  const root = current.path[0] ? await getIssueRow(executor, current.path[0]) : null
   if (root?.sectionId) return root.sectionId
   const [first] = await executor
     .select({ id: projectSection.id })
@@ -385,7 +384,7 @@ export async function assertTypeChangeAllowed(
 export async function resolveCreateType(
   executor: Executor,
   input: { projectId: string; typeId?: string; parentId?: string },
-): Promise<{ typeId: string; parentId: string | null }> {
+): Promise<{ typeId: string; parentId: string | null; path: string[]; depth: number }> {
   const h = await loadProjectHierarchy(executor, input.projectId)
 
   let parent: KeyedIssueRow | null = null
@@ -422,20 +421,27 @@ export async function resolveCreateType(
 
   if (parent) {
     assertParentAllowed(h, type.id, { key: issueKey(parent.projectKey, parent.number), typeId: parent.typeId })
-    await assertDepthAllowed(executor, h, parent.id)
+    await assertDepthAllowed(executor, h, parent)
   }
-  return { typeId: type.id, parentId: parent?.id ?? null }
+  return { typeId: type.id, parentId: parent?.id ?? null, ...positionUnder(parent) }
+}
+
+/** Where a re-parent puts an issue: its new section, new position, and the position it leaves. */
+export interface Placement {
+  sectionId: string | null
+  position: TreePosition
+  old: TreePosition
 }
 
 /**
  * Checks a PATCH that includes `typeId` and/or `parentId` (steps 2 to 6 of the spec).
- * Throws HierarchyRuleError when it must be refused.
+ * Throws HierarchyRuleError when it must be refused. `placement` is set when the body has `parentId`.
  */
 export async function checkIssueUpdate(
   executor: Executor,
   id: string,
   body: { typeId?: string; parentId?: string | null },
-): Promise<{ sectionId?: string | null }> {
+): Promise<{ placement?: Placement }> {
   const current = await getIssueRow(executor, id)
   if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
   const h = await loadProjectHierarchy(executor, current.projectId)
@@ -449,7 +455,7 @@ export async function checkIssueUpdate(
     parent = await getIssueRow(executor, body.parentId)
     if (!parent) throw ruleError('Parent issue not found', 'parentId')
     assertSameProject(current.projectId, parent, 'parentId', 'parent')
-    await assertNoCycle(executor, current, body.parentId)
+    assertNoCycle(current, parent)
   } else if (body.parentId === undefined && current.parentId) {
     parent = await getIssueRow(executor, current.parentId)
   }
@@ -463,12 +469,19 @@ export async function checkIssueUpdate(
       typeId: parent.typeId,
     })
   }
-  if (typeof body.parentId === 'string') {
-    await assertDepthAllowed(executor, h, body.parentId, current.id)
+  if (typeof body.parentId === 'string' && parent) {
+    await assertDepthAllowed(executor, h, parent, current.id)
     await assertNoExtraProjects(executor, current)
   }
-  // The section to write with the parent. Undefined when the body doesn't change the parent.
-  return body.parentId === undefined ? {} : { sectionId: await sectionForParent(executor, current, body.parentId) }
+  // The section and position to write with the parent. None when the body doesn't change the parent.
+  if (body.parentId === undefined) return {}
+  return {
+    placement: {
+      sectionId: await sectionForParent(executor, current, body.parentId),
+      position: positionUnder(parent),
+      old: { path: current.path, depth: current.depth },
+    },
+  }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -514,35 +527,58 @@ export interface MovePlan {
   sectionId: string | null
   rank: string
   extraProjectId: string | null
+  /** The issue's type after the move: its current one unless the request names another. */
+  typeId: string
+  /** The issue's new position in the tree, and the one it leaves. */
+  path: string[]
+  depth: number
+  old: TreePosition
 }
 
 /**
  * Validates a move and works out where it lands. Returns the new parent, section and rank for the
- * caller to write in the same transaction. `parentId: undefined` keeps the current parent. At the
+ * caller to write in the same transaction (applyMove). `parentId: undefined` keeps the current parent.
+ * `typeId` also changes the type: it must fit the new parent and the issue's children. At the
  * top level the order is that of one project: the home project, or the extra project named by
  * `projectId`. Under a parent the order is always issue.rank.
  */
 export async function planMove(
   executor: Executor,
   id: string,
-  body: { parentId?: string | null; beforeId?: string; afterId?: string; projectId?: string },
+  body: { parentId?: string | null; beforeId?: string; afterId?: string; projectId?: string; typeId?: string },
 ): Promise<MovePlan> {
   const current = await getIssueRow(executor, id)
   if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
 
   const targetParentId = body.parentId === undefined ? current.parentId : body.parentId
-  if (typeof body.parentId === 'string') {
+  const h = typeof body.parentId === 'string' || body.typeId !== undefined ? await loadProjectHierarchy(executor, current.projectId) : null
+  let newType = current.typeId
+  let currentTypeLevel: number | undefined
+  if (h && body.typeId !== undefined) {
+    const found = findType(h, body.typeId)
+    if (!found) throw ruleError('Issue type not found', 'typeId')
+    newType = found.type.id
+    currentTypeLevel = findType(h, current.typeId)?.levelIndex
+  }
+  let position: TreePosition = { path: current.path, depth: current.depth }
+  if (typeof body.parentId === 'string' && h) {
     const parent = await getIssueRow(executor, body.parentId)
     if (!parent) throw ruleError('Parent issue not found', 'parentId')
     assertSameProject(current.projectId, parent, 'parentId', 'parent')
-    await assertNoCycle(executor, current, body.parentId)
-    const h = await loadProjectHierarchy(executor, current.projectId)
-    assertParentAllowed(h, current.typeId, {
+    assertNoCycle(current, parent)
+    assertParentAllowed(h, newType, {
       key: issueKey(parent.projectKey, parent.number),
       typeId: parent.typeId,
     })
-    await assertDepthAllowed(executor, h, body.parentId, current.id)
+    await assertDepthAllowed(executor, h, parent, current.id)
     await assertNoExtraProjects(executor, current)
+    position = positionUnder(parent)
+  } else if (body.parentId === null) {
+    position = positionUnder(null)
+  }
+  if (h && body.typeId !== undefined) {
+    const found = findType(h, body.typeId)
+    if (found && found.levelIndex !== currentTypeLevel) await assertTypeChangeAllowed(executor, h, current, found.type.id, null)
   }
   const sectionId = await sectionForParent(executor, current, targetParentId)
   const topLevel = targetParentId === null
@@ -568,7 +604,17 @@ export async function planMove(
     extraProjectId = body.projectId
     currentRank = placement.rank
   }
-  const plan = (rank: string): MovePlan => ({ parentId: targetParentId, sectionId, rank, extraProjectId })
+  const old: TreePosition = { path: current.path, depth: current.depth }
+  const plan = (rank: string): MovePlan => ({
+    parentId: targetParentId,
+    sectionId,
+    rank,
+    extraProjectId,
+    typeId: newType,
+    path: position.path,
+    depth: position.depth,
+    old,
+  })
 
   /** A row's rank in the list being reordered, or null when it isn't in that list. */
   const rankInList = async (row: KeyedIssueRow): Promise<string | null> => {
@@ -635,6 +681,47 @@ export async function planMove(
   const before = siblingRank as string
   const previous = await neighbourRank(executor, before, 'previous', currentRank)
   return plan(rankBetween(previous, before))
+}
+
+/**
+ * Plans promoting an issue one level: under its grandparent (or at the top level), directly after
+ * its old parent. `typeId` changes the type in the same step. The grandparent is read here, under
+ * the lock, so a stale page can't promote to the wrong place.
+ */
+export async function planPromotion(executor: Executor, id: string, typeId?: string): Promise<MovePlan> {
+  const current = await getIssueRow(executor, id)
+  if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
+  if (!current.parentId) {
+    throw ruleError(`${issueKey(current.projectKey, current.number)} is already at the top level.`)
+  }
+  const parent = await getIssueRow(executor, current.parentId)
+  if (!parent) throw new Error('An issue has a parent that does not exist')
+  return planMove(executor, id, { parentId: parent.parentId, afterId: parent.id, typeId })
+}
+
+/**
+ * Writes a planned move in the caller's transaction (which holds the hierarchy lock). When the
+ * issue's place in the tree changes, the issue, its descendants and the new parent are locked first and
+ * the descendants are rewritten in one statement. Otherwise only the issue is updated.
+ */
+export async function applyMove(tx: Tx, id: string, plan: MovePlan): Promise<IssueRow> {
+  const to: TreePosition = { path: plan.path, depth: plan.depth }
+  const moved = !samePosition(plan.old, to)
+  if (moved) await lockForReparent(tx, id, plan.parentId)
+  const [updated] = await tx
+    .update(issue)
+    .set({
+      parentId: plan.parentId,
+      sectionId: plan.sectionId,
+      rank: plan.rank,
+      typeId: plan.typeId,
+      path: plan.path,
+      depth: plan.depth,
+    })
+    .where(eq(issue.id, id))
+    .returning()
+  if (moved) await rebaseDescendants(tx, id, plan.old, to)
+  return updated
 }
 
 // ---------------------------------------------------------------------------------------

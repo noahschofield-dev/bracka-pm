@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
 import './PageButton.scss'
 
 export type PageButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'danger'
@@ -8,6 +8,8 @@ interface PageButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   title?: string
   icon?: ReactNode
   variant?: PageButtonVariant
+  /** React 19 passes a ref as a plain prop. */
+  ref?: Ref<HTMLButtonElement>
 }
 
 export default function PageButton({

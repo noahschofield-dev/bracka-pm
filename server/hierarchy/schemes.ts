@@ -192,8 +192,8 @@ export async function updateScheme(tx: Tx, id: string, changes: SchemeUpdate): P
   }
 
   if (maxDepth !== null && (row.maxDepth === null || maxDepth < row.maxDepth)) {
-    const rootWhere = sql`r.parent_id is null and r.project_id in (select p.id from project p where p.scheme_id = ${id}::uuid)`
-    const conflicts = await conflictsFor(tx, sql`${issue.id} in ${deeperThan(rootWhere, maxDepth)}`)
+    const within = sql`i.project_id in (select p.id from project p where p.scheme_id = ${id}::uuid)`
+    const conflicts = await conflictsFor(tx, sql`${issue.id} in ${deeperThan(within, maxDepth)}`)
     if (conflicts.count > 0) {
       throw new HierarchyRuleError(
         `Can't set the max depth to ${maxDepth}: ${plural(conflicts.count, 'issue')} ${conflicts.count === 1 ? 'is' : 'are'} deeper than that. Move them up first.`,
@@ -228,14 +228,15 @@ export async function deleteScheme(tx: Tx, id: string): Promise<void> {
  * Checks that every type in `usage` can be replaced by a type of `target`, that the parent links
  * among the affected issues (children matching `childWhere`, a condition on alias `c`) fit the
  * target's mode, and that no tree gets deeper than its max depth (counted from the root issues
- * matching `rootWhere`, a condition on alias `r`). Returns old type id -> new type id. Writes nothing.
+ * under the root of each tree in `depthScope`: `within` is a condition on alias `i`, `rootDepth` the stored
+ * depth of the root). Returns old type id -> new type id. Writes nothing.
  */
 export async function checkTypeMapping(
   executor: Executor,
   input: {
     usage: TypeUsage[]
     childWhere: SQL
-    rootWhere: SQL
+    depthScope: { within: SQL; rootDepth: number }
     target: RuledHierarchy & { name: string }
     typeMap?: TypeMap
     action: string
@@ -271,7 +272,7 @@ export async function checkTypeMapping(
   }
   const maxDepth = maxDepthOf(input.target)
   if (maxDepth !== null) {
-    const conflicts = await conflictsFor(executor, sql`${issue.id} in ${deeperThan(input.rootWhere, maxDepth)}`)
+    const conflicts = await conflictsFor(executor, sql`${issue.id} in ${deeperThan(input.depthScope.within, maxDepth, input.depthScope.rootDepth)}`)
     if (conflicts.count > 0) {
       throw new HierarchyRuleError(
         `${input.action}: ${plural(conflicts.count, 'issue')} ${conflicts.count === 1 ? 'is' : 'are'} deeper than the ${maxDepth} levels "${input.target.name}" allows. Move them up first.`,

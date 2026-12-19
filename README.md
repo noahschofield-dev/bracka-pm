@@ -100,13 +100,13 @@ volume, so otherwise the app fails with `password authentication failed for user
 │   ├── index.ts              Starts the HTTP server for app.ts
 │   ├── test/                 Test database setup and API test helpers
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
-│   ├── routes/issues.ts      Issues API (list, by-key lookup, create, update, bulk update, move, move to project, children, ancestors)
+│   ├── routes/issues.ts      Issues API (list, by-key lookup, create, update, bulk update, move, promote, move to project, children, ancestors, subtree)
 │   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore, sections, type usage, change scheme)
 │   ├── routes/hierarchy-schemes.ts   Hierarchy schemes API (schemes, levels and issue types)
 │   ├── routes/users.ts       GET /api/users (id, name, email for the assignee and reporter pickers)
 │   ├── routes/labels.ts      GET /api/labels (every label used so far)
 │   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels, bulk label helpers)
-│   ├── hierarchy/            rules.ts (the one place hierarchy rules live), schemes.ts (schemes: load, create, copy, rename, delete, type mapping), queries.ts (roll-ups, ancestors), defaults.ts (default scheme and hierarchy)
+│   ├── hierarchy/            rules.ts (the one place hierarchy rules live), schemes.ts (schemes: load, create, copy, rename, delete, type mapping), queries.ts (roll-ups, ancestors, subtrees, all read from each issue's stored `path`), tree.ts (path and depth writes), defaults.ts (default scheme and hierarchy)
 │   ├── projects/             rules.ts (archived = read-only, key rules, number allocation, moving a subtree), queries.ts (projects with their sections, key lookup, extra projects of issues), sections.ts (section rules), placements.ts (which projects an issue is in, and its section in each), scheme.ts (switching a project's hierarchy scheme), defaults.ts (the default project BRK and its first section)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
@@ -129,7 +129,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── hooks/useKeyboardShortcut.ts   Single-key shortcuts that ignore typing in fields (the C shortcut)
     ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk, projects and sections), useIssueLookups (hierarchy schemes, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, IssueProjects (the panel's Projects section), RichTextView, EditableText
     ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported). `MultiOptionSelect` is the checkbox multi-select the List filters use
-    ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal, MoveIssueModal
+    ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal
     ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, ChangeSchemeModal, SectionModal and DeleteSectionModal (the Sections page dialogs), placement.ts (an issue's rank and section in one project), projectPrefs (last-used project), useNavProject
     ├── features/users/       api.ts (GET /api/users)
     ├── features/hierarchy/   Hierarchy schemes: HierarchyEditor (one scheme), SchemeModal, LevelModal, IssueTypeModal, TypeMappingFields (choose a type in the new scheme, used when switching or moving), schemes.ts (find an issue's or project's scheme), IconColorFields (icon and color pickers, also used by ProjectModal), ConflictAlert, IssueTypeIcon
@@ -217,7 +217,8 @@ non-destructive seeding or backfilling, and only with the owner's approval. Gene
 (`CREATE`, `ALTER`) is still never edited by hand. Example: `0003_seed_default_hierarchy.sql`.
 When a new column must be `NOT NULL` on a table that already has rows, do it in three steps:
 generate the column as nullable, backfill it in a custom migration, then add `.notNull()` and
-generate again.
+generate again. A `NOT NULL` column with a safe default (like `issue.depth` and `issue.path`) can skip the nullable step: add
+it with its default, then backfill the rows where the default is wrong.
 
 Postgres is exposed on `localhost:5433` (not 5432, to avoid clashing with a local
 Postgres). Connect with any client using the credentials in `.env.local`.
@@ -315,7 +316,7 @@ create, edit, archive and restore every project (there are no per-project permis
   issue **and all its descendants** to another active project in one transaction. Ranks don't change and the
   subtree gets new numbers (the item gets the lowest). Old keys keep working. A child is always in its
   parent's project, so an item that has a parent is cut from it (the dialog says so first) and lands at the
-  top level; use "Move to…" afterwards to re-parent it. Moving back to a former project gives a **new**
+  top level; use "Make subtask of…" afterwards to re-parent it. Moving back to a former project gives a **new**
   number there; the earlier key stays an alias.
 - The Create dialog has a **Project** field (default: the current one; locked in "Add child issue"). Picking
   another project clears Parent and offers that project's issues. After creating in another project, the
@@ -529,12 +530,20 @@ and it appears as a new column automatically.
 | `GET /api/issues?projectId=` | none | `{ issues: Issue[] }` for that project in its order: the issues whose home it is, plus its **extra items** (added from other projects) and all their descendants, ordered by the item's rank **in this project**. `projectId` is **required**: missing or malformed gives `400`, an unknown project `404`. An archived project's issues are still returned. Each issue has `projectId` (its home), `key`, `typeId`, `parentId`, `rank` (the home rank), `sectionId`, `extraProjects` (`[{ projectId, sectionId, rank }]`, ordered by project key), `rollup` and the fields below. The JSON of an issue is the same whichever project it was loaded through |
 | `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or, when only `parentId` is given, the first type on the level below the parent in a strict scheme, the first type on the nearest level below that has types in a flexible one, and the scheme's default type in a free one) |
 | `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid, a hierarchy rule refuses it, the parent is in another project, or the issue's project is archived. `projectId` can't be changed here (use move to project) |
-| `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`), plus `projectId?` | `{ issue }`. Re-parents and/or places the issue next to a sibling. At the top level `projectId` names the project whose order changes (default: the home project); for an extra project only `issue_project.rank` changes. `projectId` alone is "Nothing to move" |
+| `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`), plus `projectId?` or `typeId?` | `{ issue }`. Re-parents and/or places the issue next to a sibling. `typeId` also changes the type in the same step: it needs `parentId` (`400 Give parentId when changing the type`), can't be combined with `projectId` (`400 Give typeId or projectId, not both`), and must fit the new parent and the issue's children in the scheme's mode (`400` on `typeId` or `parentId`; a child conflict lists the children in `conflicts`). At the top level `projectId` names the project whose order changes (default: the home project); for an extra project only `issue_project.rank` changes. `projectId` alone is "Nothing to move" |
 | `POST /api/issues/bulk` | `{ ids (1 to 500), status?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
 | `GET /api/users` | none | `{ users: [{ id, name, email }] }` for every registered user, sorted by name. Only those three fields are returned. Registration is open, so any signed-in user can see every user's email; revisit this with organizations and roles |
 | `GET /api/labels` | none | `{ labels: string[] }`, every label used so far, sorted case-insensitively |
 | `GET /api/issues/:id/children` | none | `{ issues }`: direct children in rank order |
 | `GET /api/issues/:id/ancestors` | none | `{ issues }`: the parent chain, root first, without the issue itself |
+| `GET /api/issues/:id/subtree?depth=` | `depth` optional, a whole number from 1 to 1000 | `{ issues }`: the issue first, then its descendants down to `depth` levels below it (all of them without `depth`), parents always before their children, siblings in rank order. Every issue has its full `rollup`, so a client can tell which ones have more children to load. `404` for an unknown or malformed id; `400 Depth must be a whole number from 1 to 1000` (`field: 'depth'`) for a bad `depth`; works in archived projects. No page uses it yet: the List and Board still load a whole project (brief 06 rebuilds them) |
+| `POST /api/issues/:id/promote` | `{ typeId? }` | `{ issue }`. Moves the issue one level up: under its grandparent, or to the top level (in the section of the root it was under), directly after its old parent. The server reads the grandparent under the lock. `typeId` also changes the type. `400 BRK-5 is already at the top level.` without a parent; the mode's rules and the max depth apply as for a move |
+
+**Make subtask of…, Promote and Change type.** The details panel on the board has **Make subtask of…** and **Promote**
+(before "Move to another project…"; hidden when read-only, disabled for an item from another project or when the types
+aren't loaded; Promote is hidden without a parent). The Type field there already changes the type in place. Choosing a
+parent that doesn't fit the issue's current type offers the types that do (the dialog says "BRK-5 will become a different
+type: Sub-task."), and one request changes both. See "Path and depth" under "Issue hierarchy" for how trees are stored.
 
 **Fields.** `descriptionFormat` is `text` (default) or `html`. `priority` defaults to `medium`.
 `assigneeId` and `reporterId` must be user ids (`"User not found"` otherwise); `reporterId` defaults
@@ -604,12 +613,16 @@ names a lane's toggle after the raw lane key, so `KanbanBoard` renames it after 
 The **List** page (`/p/<KEY>/list`, "LIST" in the side nav; `/list` redirects to the last-used project) shows
 one project's issues as an expandable tree: issues with no parent at the top, children under their parent,
 siblings in rank order. It loads the project with one `GET /api/issues?projectId=` and keeps long lists
-smooth with row virtualization. The row **Actions** menu has **Move to another project…** after "Move to…"
-(also for top-level issues). In an archived project the cells, checkboxes and Actions button are disabled, the
+smooth with row virtualization. The row **Actions** menu has **Make subtask of…**, **Promote**, **Change type…** and then **Move to another project…**
+(also for top-level issues). **Make subtask of…** replaces the old "Move to…": it picks a new parent (or none) and, when the type
+must change, a type, and the issue goes last under the new parent. **Promote** moves an issue directly after its old parent, one
+level up; it runs at once when the type still fits, asks for a type when it must change, and refuses with a message when no type
+fits. **Change type…** lists only the types that fit the parent and the child issues. The same menu is disabled for a row from
+another project ("Open it in its own project to change its parent"), and Promote also without a parent ("Already at the top level"). In an archived project the cells, checkboxes and Actions button are disabled, the
 add rows are hidden and rows can't be dragged.
 
 **Items from other projects.** The list also shows items that were added to this project from another one (with
-their sub-items). Root rows are ordered by each item's rank **in this project**. For such a row "Move to…" is
+their sub-items). Root rows are ordered by each item's rank **in this project**. For such a row "Make subtask of…" is
 disabled ("Open it in its own project to change its parent"), a move or drop sends `projectId` so only this
 project's order changes, and a drop that would give a parent to an item that is in other projects (or a parent
 from another project) is refused with a message. Quick add under such an item creates the child in the
@@ -638,9 +651,9 @@ item's home project.
   with a message when dropped, with no request sent. The server checks the same rules again. Dropping
   onto an "Add issue" row makes the issue the last child of that parent. Moves aren't optimistic:
   the row jumps once the server confirms. Each row's **Actions** menu (the "…" button) also has
-  **Add child issue**, **Move up**, **Move down** and **Move to…** (a dialog to pick a new parent, or
-  none), so moving works by keyboard. While a sort is active, dragging and Move up/down are off
-  ("Clear the sort to reorder"); Move to… still works.
+  **Add child issue**, **Move up**, **Move down**, **Make subtask of…** (a dialog to pick a new parent, or
+  none), **Promote** and **Change type…**, so moving works by keyboard. While a sort is active, dragging and Move up/down are off
+  ("Clear the sort to reorder"); the other actions still work.
 - **Quick add.** Every expanded parent that has children, and the end of the list, has an "Add issue"
   row. Type a summary and press Enter: the issue is created (a child of that parent, with the first
   type for a child of that parent in the scheme's mode, or the default type at the top level) and a fresh row is ready for the
@@ -829,7 +842,34 @@ can't get a parent.
   mode and max depth (the depth counts from the moved item).
 - Invariants (kept under `withHierarchyLock`): **I16** every parent link fits the mode of its project's scheme;
   **I17** in a free scheme with a max depth, no item is below that item level; **I18** `max_depth` is null and
-  `depth_labels` is empty unless the mode is free.
+  `depth_labels` is empty unless the mode is free; **I19** every issue's `depth` and `path` agree with its parent
+  chain (see "Path and depth").
+
+**Path and depth.** Every issue stores `depth` (the number of ancestors, 0 without a parent) and `path` (the
+ancestor ids, root first, without the issue itself). **I19** (kept under `withHierarchyLock`): an issue without a parent has
+`path = {}` and `depth = 0`; any other issue's path is its parent's path plus its parent's id. Two database checks catch code that
+changes `parent_id` alone: `issue_path_depth_chk` (the path's length is `depth`) and `issue_path_parent_chk` (its last id is
+`parent_id`). "Everything under X" is `path @> array[X]`, served by the GIN index `issue_path_idx`, so roll-ups, ancestors,
+subtrees, subtree levels and "deeper than" no longer use recursive queries (`server/hierarchy/queries.ts`). Re-parenting (a move,
+a promote, or a PATCH with `parentId`, all through `applyMove`/`lockForReparent`/`rebaseDescendants` in `server/hierarchy/tree.ts`)
+locks the issue, its descendants and the new parent in id order, writes the moved issue, then rewrites **all** its descendants in
+one `UPDATE` that leaves `updated_at` alone. Moving a subtree to another project does the same, with the moved issue at depth 0.
+Code that inserts a child issue directly (tests, seeds) must set `path` and `depth` too.
+
+Performance budgets, on a free project with 10,000 items on 10 levels (20 top-level branches of 500; `analyze issue` after
+seeding; median of 5 runs after one warm-up; developer machine, `_test` database):
+
+| # | Operation | Budget | Measured |
+|---|---|---|---|
+| B1 | `GET /api/issues/:id/subtree` on a 500-item branch | 200 ms | 116 ms |
+| B2 | `getRollups` for 100 items | 200 ms | 11 ms |
+| B3 | `POST /api/issues/:id/move` of a 500-item branch under another root | 200 ms | 39 ms |
+| B4 | `GET /api/issues?projectId=` for all 10,000 | 3,000 ms | 187 ms |
+
+**Conversions.** *Make subtask of…* is `POST /:id/move` with `{ parentId, typeId? }`; *Promote* is `POST /:id/promote`; *Change type*
+is `PATCH /:id` with `{ typeId }`. `typeId` is checked against the new parent and the issue's children in every mode; children are
+never retyped to make a conversion fit (it is refused instead). `shared/hierarchy.ts` `fittingTypes` lists the types that fit, and
+`src/features/issues/conversions.ts` and `ConvertIssueModal.tsx` use it.
 
 **Concurrency.** Every hierarchy edit, issue create, type/parent change and move runs in one
 transaction that first takes a Postgres advisory lock (`withHierarchyLock`), so checks and writes
@@ -880,6 +920,12 @@ columns. `0014_seed_hierarchy_scheme` is hand-written data SQL: it inserts "Defa
 `scheme_id` on every existing level and project (nothing else changes, `project.updated_at` included). `0015`
 makes both columns `NOT NULL`, after which an API process still running the old code can't create levels or
 projects, so run `npm run db:migrate` and then restart the API.
+
+**Migrations `0016` to `0018`** (path and depth). `0016` adds `issue.depth` (`integer NOT NULL DEFAULT 0`) and `issue.path`
+(`uuid[] NOT NULL DEFAULT '{}'`). `0017_backfill_issue_paths` is hand-written data SQL: one recursive statement that sets `depth`
+and `path` on every issue that has a parent and writes no other column (`updated_at` included). `0018` adds the GIN index
+`issue_path_idx` and the two checks. Nothing existing changes. After `npm run db:migrate`, restart the API: the old code can no
+longer create or move child issues.
 
 **Switching a project's scheme and moving between schemes** use one type mapping (`checkTypeMapping` in
 `server/hierarchy/schemes.ts`): every type in use must map to a type of the target scheme, and every parent link
@@ -959,6 +1005,10 @@ and `switchScheme` (in `project-helpers.ts`) call the schemes API; `hierarchyPat
 use `BRK` when no `projectId` is given. `server/db/migrations.test.ts`
 applies the migrations to a scratch `*_migration_test` database to check data survives them.
 
+**Tree paths in tests.** An issue inserted straight into the database with a parent must also set `path` and `depth`:
+wrap the rows in `withTreePaths(rows)` (`server/test/tree-helpers.ts`). Test files that write issues call
+`afterEach(expectTreeConsistent)`, which compares every issue's `path` and `depth` with a recursive walk of `parent_id` (I19).
+
 **Syncfusion in web tests.** jsdom can't run the Syncfusion pickers or the editor, so web tests
 mock `src/features/issues/fields` with the native-input fakes in `src/test/fakeFields.tsx`.
 The real wrappers are checked by hand in a browser. The List page's tests also replace `ListTree`
@@ -1023,6 +1073,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Flexible hierarchy (phase 3): fast trees and conversions.** Every issue now stores its `depth` and `path` (ancestor ids), so roll-ups, ancestors and subtrees no longer walk the tree. Migrations `0016` to `0018` add and fill them; nothing else changes. Added `GET /api/issues/:id/subtree?depth=` and `POST /api/issues/:id/promote`, and `POST /api/issues/:id/move` accepts `typeId`. The list's Actions menu has Make subtask of… (it replaces Move to…), Promote and Change type…, and the board's details panel has the first two. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Flexible hierarchy (phase 2): flexible and free modes.** A hierarchy scheme now has a mode, set under "Nesting rules" on its settings page: strict (the parent is exactly one level up, as before), flexible (any level above) or free (any item under any other). Free schemes can have a max depth (1 to 50 levels of items) and depth labels, shown on board cards and in the details panel as "Review · Task". Loosening is always allowed; tightening is refused with the list of items in the way. `POST` and `PATCH /api/hierarchy-schemes` accept the new settings. Existing schemes stay strict. No migration and no new dependencies. Restart the API.
 - **Flexible hierarchy (phase 1): schemes per project.** Levels and issue types now belong to a hierarchy scheme (table `hierarchy_scheme`), and each project uses one (`project.scheme_id`). Schemes are managed at `/settings/hierarchy-schemes` (create, copy, rename, delete, edit), and a project's scheme is chosen when it's created or changed from the Projects page, mapping the types in use. Moving an item to a project on another scheme also asks for a type mapping. `/api/hierarchy-schemes` replaces `/api/hierarchy`, which is removed. Migrations `0013` to `0015` turn the existing hierarchy into the scheme "Default (Jira-style)", used by every project; nothing else changes. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Projects (phase 2): sections and multi-homing.** Projects have ordered sections (table `project_section`, `issue.section_id`), managed at `/p/<KEY>/sections`. An item without a parent can be in several projects (table `issue_project`), with its own section and order in each, one key, and its sub-items alongside. Added Group by section on the board, a Projects section in the details panel, and the section and membership routes. `GET /api/issues?projectId=` now also returns items added from other projects. Swimlane headers are now rendered as text, so a user or section name can't inject HTML. Migrations `0010` to `0012` give every project an "Untitled section" and put every item without a parent in it. No new dependencies. Run `npm run db:migrate`, then restart the API.

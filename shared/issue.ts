@@ -131,7 +131,18 @@ export interface MoveIssueBody {
   afterId?: string
   /** For a top-level move: the project whose order changes. Defaults to the issue's home project. */
   projectId?: string
+  /** With a parentId: also change the issue's type in the same step. */
+  typeId?: string
 }
+
+/** Body of POST /api/issues/:id/promote. */
+export interface PromoteIssueBody {
+  /** Also change the issue's type in the same step. */
+  typeId?: string
+}
+
+/** The most levels GET /api/issues/:id/subtree?depth= can ask for. */
+export const SUBTREE_DEPTH_MAX = 1000
 
 /** Body of POST /api/issues/bulk. At least one change besides ids. */
 export interface BulkIssueUpdate {

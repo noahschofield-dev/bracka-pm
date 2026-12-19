@@ -31,7 +31,9 @@ describe('RowActionsMenu', () => {
       'Add child issue',
       'Move up',
       'Move down',
-      'Move to…',
+      'Make subtask of…',
+      'Promote',
+      'Change type…',
       'Move to another project…',
     ])
     expect(item('Add child issue')).toHaveFocus()
@@ -45,27 +47,30 @@ describe('RowActionsMenu', () => {
     expect(item('Move up')).toHaveFocus()
   })
 
-  it('E50: Move to… is aria-disabled for top-level types, with a title, and does nothing', async () => {
+  it('E50: Promote is aria-disabled without a parent, with a title, and does nothing', async () => {
     const { store, actions, row } = setup('t-epic')
     render(<RowActionsMenu row={row} store={store} />)
     await openMenu()
-    const moveTo = item('Move to…')
-    expect(moveTo).toHaveAttribute('aria-disabled', 'true')
-    expect(moveTo).toHaveAttribute('title', 'Top-level issues have no parent')
-    await userEvent.click(moveTo)
-    expect(actions.openMoveTo).not.toHaveBeenCalled()
+    const promote = item('Promote')
+    expect(promote).toHaveAttribute('aria-disabled', 'true')
+    expect(promote).toHaveAttribute('title', 'Already at the top level')
+    await userEvent.click(promote)
+    expect(actions.promote).not.toHaveBeenCalled()
   })
 
-  it('Move to… is disabled with a hint when the hierarchy failed to load, and Add child is gone', async () => {
+  it('The type actions are disabled with a hint when the hierarchy failed to load, and Add child is gone', async () => {
     const { store, row } = setup('t-story', { hierarchy: null })
     render(<RowActionsMenu row={row} store={store} />)
     await openMenu()
-    expect(item('Move to…')).toHaveAttribute('aria-disabled', 'true')
-    expect(item('Move to…')).toHaveAttribute('title', "Issue types couldn't be loaded")
+    for (const name of ['Make subtask of…', 'Promote', 'Change type…']) {
+      expect(item(name)).toHaveAttribute('aria-disabled', 'true')
+    }
+    expect(item('Make subtask of…')).toHaveAttribute('title', "Issue types couldn't be loaded")
+    expect(item('Change type…')).toHaveAttribute('title', "Issue types couldn't be loaded")
     expect(screen.queryByRole('menuitem', { name: 'Add child issue' })).toBeNull()
   })
 
-  it('E48: while sorted, Move up and Move down are aria-disabled with the sort hint; Move to… still works', async () => {
+  it('E48: while sorted, Move up and Move down are aria-disabled with the sort hint; Make subtask of… still works', async () => {
     const { store, actions, row } = setup('t-story', { sortActive: true })
     render(<RowActionsMenu row={row} store={store} />)
     await openMenu()
@@ -73,10 +78,10 @@ describe('RowActionsMenu', () => {
       expect(item(name)).toHaveAttribute('aria-disabled', 'true')
       expect(item(name)).toHaveAttribute('title', 'Clear the sort to reorder')
     }
-    expect(item('Move to…')).not.toHaveAttribute('aria-disabled')
+    expect(item('Make subtask of…')).not.toHaveAttribute('aria-disabled')
     await userEvent.click(item('Move up'))
     expect(actions.moveStep).not.toHaveBeenCalled()
-    await userEvent.click(item('Move to…'))
+    await userEvent.click(item('Make subtask of…'))
     expect(actions.openMoveTo).toHaveBeenCalledWith('b')
   })
 
@@ -178,14 +183,14 @@ describe('RowActionsMenu', () => {
 })
 
 describe('RowActionsMenu: items from other projects', () => {
-  it('E39: Move to… is disabled for a foreign row, with the reason, and does nothing', async () => {
+  it('E39: Make subtask of… is disabled for a foreign row, with the reason, and does nothing', async () => {
     const a = makeIssue({ id: 'a', number: 1, typeId: 't-story', rank: 'a1' })
     const foreign = makeIssue({ id: 'b', number: 2, typeId: 't-story', rank: 'a2', projectId: 'p-ops', key: 'OPS-2' })
     const { store, actions, rows } = makeStore([a, foreign])
     const row = { ...issueRow(rows, 'b'), foreign: true }
     render(<RowActionsMenu row={row} store={store} />)
     await userEvent.click(screen.getByRole('button', { name: 'Actions for OPS-2' }))
-    const moveTo = screen.getByRole('menuitem', { name: 'Move to…' })
+    const moveTo = screen.getByRole('menuitem', { name: 'Make subtask of…' })
     expect(moveTo).toHaveAttribute('aria-disabled', 'true')
     expect(moveTo).toHaveAttribute('title', 'Open it in its own project to change its parent')
     await userEvent.click(moveTo)
