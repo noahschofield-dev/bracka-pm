@@ -276,6 +276,21 @@ describe('ChangeSchemeModal', () => {
     expect(field('Task (2 issues)')).toHaveValue('t2-phase')
   })
 
+  it('a preselected type can be set back to "Choose a type", which disables the button until one is chosen', async () => {
+    const user = userEvent.setup()
+    setup()
+    await waitFor(() => expect(api.getTypeUsage).toHaveBeenCalled())
+    await user.selectOptions(picker(), 'sch-2')
+    await user.selectOptions(await screen.findByLabelText('Story (3 issues)'), 't2-phase')
+    expect(button()).toBeEnabled()
+    await user.selectOptions(field('Task (2 issues)'), '')
+    expect(field('Task (2 issues)')).toHaveValue('')
+    expect(field('Story (3 issues)')).toHaveValue('t2-phase')
+    expect(button()).toBeDisabled()
+    await user.selectOptions(field('Task (2 issues)'), 't2-task')
+    expect(button()).toBeEnabled()
+  })
+
   it('S1: the user choice is sent, not the suggestion', async () => {
     const user = userEvent.setup()
     vi.mocked(api.switchScheme).mockResolvedValue(switched)

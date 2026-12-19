@@ -137,7 +137,7 @@ export default function MoveToProjectModal({
       await onMove({
         projectId: selected,
         ...(hasParent ? { detach: true } : {}),
-        ...(otherScheme ? { typeMap: mapping } : {}),
+        ...(otherScheme ? { typeMap: Object.fromEntries(usage.map((type) => [type.typeId, mapping[type.typeId]])) } : {}),
       })
     } catch (err) {
       if (err instanceof ApiError && err.conflicts) setConflict({ message: err.message, conflicts: err.conflicts })

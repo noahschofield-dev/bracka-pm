@@ -325,7 +325,7 @@ create, edit, archive and restore every project (there are no per-project permis
   field (the default scheme is preselected; if the schemes can't be loaded it says so and the default is used).
   For an existing project, the **Hierarchy** button on its row of the Projects page opens a dialog that
   switches the scheme: every type the project's items use must be mapped to a type of the new scheme
-  (same-named types are preselected, the rest must be chosen). It applies in one transaction, or is refused with
+  (same-named types are preselected but can be cleared or changed, the rest must be chosen). It applies in one transaction, or is refused with
   the items in the way (a parent link must stay exactly one level apart). Nothing is detached, and items'
   "Updated" dates don't change. An archived project can't switch until it is restored. Issues in an archived
   project can still block a hierarchy change; restore the project to fix them.

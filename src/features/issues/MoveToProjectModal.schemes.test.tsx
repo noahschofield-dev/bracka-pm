@@ -122,6 +122,20 @@ describe('MoveToProjectModal across schemes', () => {
     })
   })
 
+  it('a preselected type can be set back to "Choose a type", which disables Move until one is chosen', async () => {
+    const user = userEvent.setup()
+    setup(epic, { projects: [project, phased] })
+    await user.selectOptions(screen.getByLabelText('Epic (1 issue)'), 't2-phase')
+    await user.selectOptions(screen.getByLabelText('Story (1 issue)'), 't2-task')
+    expect(move()).toBeEnabled()
+    await user.selectOptions(screen.getByLabelText('Task (1 issue)'), '')
+    expect(screen.getByLabelText('Task (1 issue)')).toHaveValue('')
+    expect(screen.getByLabelText('Epic (1 issue)')).toHaveValue('t2-phase')
+    expect(move()).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Task (1 issue)'), 't2-task')
+    expect(move()).toBeEnabled()
+  })
+
   it('R3: the suggestion appears when the schemes arrive after the dialog opened', () => {
     const view = render(
       <MoveToProjectModal open issue={epic} issues={issues} projects={[project, phased]} schemes={null} onClose={vi.fn()} onMove={vi.fn()} />,

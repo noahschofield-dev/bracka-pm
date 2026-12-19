@@ -45,7 +45,7 @@ describe('TypeMappingFields', () => {
     expect(within(story).getByRole('option', { name: 'Task' })).toBeInTheDocument()
   })
 
-  it('choosing sets the map, and going back to "Choose a type" removes the entry', async () => {
+  it('choosing sets the map, and going back to "Choose a type" stores a blank', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()
     render(<Harness onChange={onChange} />)
@@ -54,7 +54,7 @@ describe('TypeMappingFields', () => {
     await user.selectOptions(screen.getByLabelText('Bug (1 issue)'), 't2-phase')
     expect(onChange).toHaveBeenLastCalledWith({ 't-story': 't2-task', 't-bug': 't2-phase' })
     await user.selectOptions(screen.getByLabelText('Story (12 issues)'), '')
-    expect(onChange).toHaveBeenLastCalledWith({ 't-bug': 't2-phase' })
+    expect(onChange).toHaveBeenLastCalledWith({ 't-story': '', 't-bug': 't2-phase' })
   })
 
   it('shows the chosen values and can be disabled', () => {

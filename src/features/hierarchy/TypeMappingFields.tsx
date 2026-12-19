@@ -29,12 +29,8 @@ export default function TypeMappingFields({ used, target, value, onChange, disab
               className="form-control"
               value={value[type.typeId] ?? ''}
               disabled={disabled}
-              onChange={(e) => {
-                const next = { ...value }
-                if (e.target.value === '') delete next[type.typeId]
-                else next[type.typeId] = e.target.value
-                onChange(next)
-              }}
+              // A cleared type is kept as '', so the dialogs don't fill their suggestion back in.
+              onChange={(e) => onChange({ ...value, [type.typeId]: e.target.value })}
             >
               <option value="">Choose a type</option>
               {target.levels.map((level) => (
