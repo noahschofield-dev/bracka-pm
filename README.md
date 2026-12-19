@@ -556,7 +556,7 @@ the API and the frontend. To add a status, open **Workflows** in the side nav, c
 | `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, statusId?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or, when only `parentId` is given, the first type on the level below the parent in a strict scheme, the first type on the nearest level below that has types in a flexible one, and the scheme's default type in a free one) |
 | `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid, a hierarchy rule refuses it, the parent is in another project, or the issue's project is archived. `projectId` can't be changed here (use move to project) |
 | `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`), plus `projectId?` or `typeId?` | `{ issue }`. Re-parents and/or places the issue next to a sibling. `typeId` also changes the type in the same step: it needs `parentId` (`400 Give parentId when changing the type`), can't be combined with `projectId` (`400 Give typeId or projectId, not both`), and must fit the new parent and the issue's children in the scheme's mode (`400` on `typeId` or `parentId`; a child conflict lists the children in `conflicts`). At the top level `projectId` names the project whose order changes (default: the home project); for an extra project only `issue_project.rank` changes. `projectId` alone is "Nothing to move" |
-| `POST /api/issues/bulk` | `{ ids (1 to 500), statusId?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
+| `POST /api/issues/bulk` | `{ ids (1 to 500), statusId?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown status (`statusId`, `Status not found`), a status that isn't in the workflow of every selected issue's home project (`statusId`, "This status isn't in the workflow of …", naming the issues), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
 | `GET /api/users` | none | `{ users: [{ id, name, email }] }` for every registered user, sorted by name. Only those three fields are returned. Registration is open, so any signed-in user can see every user's email; revisit this with organizations and roles |
 | `GET /api/labels` | none | `{ labels: string[] }`, every label used so far, sorted case-insensitively |
 | `GET /api/issues/:id/children` | none | `{ issues }`: direct children in rank order |
@@ -646,7 +646,8 @@ category), "overdue" (due before today and not Done) and the completed date.
 **Invariants** (checked in `server/workflows/workflows.ts`; `expectWorkflowsConsistent` in the tests):
 - **I20.** An issue's status belongs to the workflow of its home project. Extra projects don't matter.
 - **I21.** Exactly one workflow is the default (it can be edited and renamed, never deleted). Every workflow has
-  at least one To do and one Done status. Status names are unique per workflow ignoring case, and positions are 0 to n-1.
+  at least one To do and one Done status. Workflow names are unique, and status names are unique per workflow, both
+  ignoring case. Status positions are 0 to n-1.
 - **I22.** `completed_at` is set exactly when the status is in the Done category: when an issue enters Done it
   gets `coalesce(completed_at, now())`, and when it leaves Done it is cleared. This applies to create, edit,
   bulk edit, switching a workflow, moving to another project, replacing a deleted status and changing a
@@ -696,9 +697,17 @@ No existing column is changed. After `0021` an API process still running the old
 issues, so restart the API after `npm run db:migrate`.
 
 **The frozen `issue.status` column.** The old enum column is kept so the migration can be checked, but nothing
-reads or writes it any more (in the schema it is `legacyStatus`, and new rows get its default). To verify the
-migration (M1) before a later phase drops it, compare it with the new status: for every issue, `status` must be
-`todo` when the status is "To do", `in_progress` for "In progress" and `done` for "Done" in the workflow "Default".
+reads or writes it any more (in the schema it is `legacyStatus`, and new rows get its default, `todo`). To verify the
+migration (M1), run this right after `npm run db:migrate`, **before anyone creates an issue or changes a status**:
+
+```sql
+select i.status, s.name, count(*)
+from issue i join workflow_status s on s.id = i.status_id
+group by 1, 2;
+```
+
+It gives at most three rows: `todo` with "To do", `in_progress` with "In progress" and `done` with "Done". Later on
+the two columns differ as issues change, which is expected and not a sign of lost data.
 
 **Board columns.** The Kanban's column keys are status ids (`keyField="columnId"`). Every column has a template,
 because without one Syncfusion writes the header text with `innerHTML`. This was read from the library source, not
@@ -871,7 +880,7 @@ workspaces arrive, `hierarchy_scheme` gets a `workspace_id`.
   strict, any level above when flexible). In a free scheme any issue can have any parent.
 - **Statuses and keys** don't depend on the type: every type uses the statuses of the project's workflow (see
   "Workflows and statuses") and `<KEY>-<number>`. Changing a status takes the same hierarchy lock as other
-  edits, so a roll-up never reads a half-finished change.
+  edits, so the status can't be deleted, or the project's workflow switched, between the check and the write.
 - **Several projects:** only issues without a parent can be in other projects, and an issue that is in other
   projects can't be given a parent until it's removed from them (the server refuses and names them).
 - **Projects:** each project uses one scheme (see above). A parent must also be in the **same
@@ -1201,7 +1210,7 @@ When this is built, document the schema and permission rules in this section.
 ## Changelog
 
 - **Statuses and workflows (phase 1): custom statuses.** Statuses now belong to a workflow (tables `workflow`, `workflow_status`), and each project uses one (`project.workflow_id`). Workflows are managed at `/settings/workflows`, and a project's workflow is chosen when it's created or changed from the Projects page, mapping the statuses in use. Every status has a category (To do, In progress, Done) that drives progress and overdue, and items get a completed date (`issue.completed_at`). In the API, `statusId` replaces `status` on issues. Migrations `0019` to `0021` turn the three old statuses into the workflow "Default"; the old `issue.status` column is kept but no longer updated. No new dependencies. Run `npm run db:migrate`, then restart the API.
-- **Workflows phase 1: review fixes.** Board column names stay put after a redraw, long status names wrap in the column header, the list ignores a `status` filter that names a status it does not offer, a category change locks the status's items in id order, and the loading and delete messages are accurate. No schema or API change.
+- **Workflows phase 1: review fixes.** Board column names stay put after a redraw, long status names wrap in the column header, the list ignores a `status` filter that names a status it does not offer, a category change locks the status's items in id order, and the loading and delete messages are accurate. The README now says when to run the migration check, lists the bulk edit's status errors and explains the lock correctly. No schema or API change.
 - **Fix: blank cells in the List view.** Cells could disappear after an inline edit, a window resize or the first load, until the page was reloaded. The select and actions columns created their templates on every render, which made the Syncfusion wrapper clear the whole table. All templates are now created once. No new dependencies and no migration.
 - **Create dialog layout.** The create-issue dialog is wider and has two columns: project, type, summary and description on the left, the other fields on the right. They stack on narrow screens.
 - **Our own pickers.** The Syncfusion dropdowns, label input and date picker are replaced by our own `Select`, `Combobox`, `TagInput` and `DatePicker` (with `Popover`), styled with the tokens, everywhere they were used: the create dialog, the details panel, the list filters and cells, bulk edit, and the move, convert and delete-section dialogs. Syncfusion is now only used for the board, the list and the rich text editor. Removed the dependencies `@syncfusion/ej2-react-dropdowns` and `@syncfusion/ej2-react-calendars`; no new ones and no migration. Run `npm install`.
