@@ -1,15 +1,44 @@
-import { boolean, index, integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { HIERARCHY_MODES } from '../../shared/hierarchy.ts'
 
-// The issue hierarchy is global (one shared workspace). Names are unique and exactly one
-// issue type is the default; the server enforces both under an advisory lock
+// Levels and issue types belong to a hierarchy scheme, and each project uses one scheme. Within a
+// scheme, names are unique and exactly one issue type is the default; exactly one scheme is the
+// default scheme. The server enforces all of these under an advisory lock
 // (see server/hierarchy/rules.ts), so there are no expression or partial indexes here.
 
-export const hierarchyLevel = pgTable('hierarchy_level', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  name: text('name').notNull(),
-  // 0 is the top level. Positions are contiguous.
-  position: integer('position').notNull(),
-})
+export const hierarchyMode = pgEnum('hierarchy_mode', HIERARCHY_MODES)
+
+export const hierarchyScheme = pgTable(
+  'hierarchy_scheme',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    // Phase 2 reads mode, max_depth and depth_labels. Today every scheme is strict and nothing uses them.
+    mode: hierarchyMode('mode').notNull().default('strict'),
+    maxDepth: integer('max_depth'),
+    depthLabels: jsonb('depth_labels').$type<string[]>().notNull().default([]),
+    isDefault: boolean('is_default').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check('hierarchy_scheme_max_depth_chk', sql`${table.maxDepth} is null or (${table.maxDepth} between 1 and 50)`),
+  ],
+)
+
+export const hierarchyLevel = pgTable(
+  'hierarchy_level',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    schemeId: uuid('scheme_id')
+      .notNull()
+      .references(() => hierarchyScheme.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    // 0 is the top level. Positions are contiguous.
+    position: integer('position').notNull(),
+  },
+  (table) => [index('hierarchy_level_scheme_id_idx').on(table.schemeId)],
+)
 
 export const issueType = pgTable(
   'issue_type',

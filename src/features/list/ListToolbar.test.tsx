@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ada, bob, hierarchy, users } from '../../test/fixtures'
+import { ada, bob, scheme, users } from '../../test/fixtures'
 import { DEFAULT_COLUMN_STATE } from './listColumns'
 import { EMPTY_LIST_QUERY, type ListQuery } from './listQuery'
 import ListToolbar from './ListToolbar'
@@ -15,7 +15,7 @@ function setup(query: Partial<ListQuery> = {}, props: Partial<React.ComponentPro
     <ListToolbar
       query={full}
       onChange={onChange}
-      hierarchy={hierarchy}
+      hierarchies={[scheme]}
       users={users}
       labels={['Backend', 'Frontend']}
       currentUser={ada}
@@ -71,7 +71,7 @@ describe('ListToolbar search', () => {
       <ListToolbar
         query={{ ...query, q: '' }}
         onChange={onChange}
-        hierarchy={hierarchy}
+        hierarchies={[scheme]}
         users={users}
         labels={[]}
         currentUser={ada}
@@ -122,8 +122,8 @@ describe('ListToolbar filters', () => {
     expect(options).not.toContain('Me')
   })
 
-  it('Type is disabled when the hierarchy is null', () => {
-    setup({}, { hierarchy: null })
+  it('Type is disabled when the hierarchies are null', () => {
+    setup({}, { hierarchies: null })
     expect(screen.getByLabelText('Type')).toBeDisabled()
   })
 

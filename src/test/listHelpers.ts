@@ -30,7 +30,7 @@ export function spyActions(): { [K in keyof ListCellActions]: ReturnType<typeof 
 export function makeStore(issues: Issue[], overrides: Partial<ListCellState> = {}) {
   const actions = spyActions()
   const rows = buildListRows({
-    projectId: 'p-brk', issues, hierarchy, users, rollups: computeRollups(issues), query: EMPTY_LIST_QUERY, currentUserId: ada.id,
+    projectId: 'p-brk', issues, hierarchies: [hierarchy], users, rollups: computeRollups(issues), query: EMPTY_LIST_QUERY, currentUserId: ada.id,
     today: '2026-12-16', expandedIds: new Set(issues.map((i) => i.id)), pinnedIds: new Set(), addingUnder: new Set(),
   }).rows
   const store: ListStore = createListStore({

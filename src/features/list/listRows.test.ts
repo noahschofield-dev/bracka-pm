@@ -27,7 +27,7 @@ function build(issues: Issue[], o: Partial<BuildListRowsInput> = {}) {
   return buildListRows({
     projectId: 'p-brk',
     issues,
-    hierarchy,
+    hierarchies: [hierarchy],
     users,
     rollups: computeRollups(issues),
     query: EMPTY_LIST_QUERY,
@@ -108,10 +108,10 @@ describe('buildListRows: tree', () => {
     expect(byId.get(s.id)!.assigneeName).toBe('Unassigned')
   })
 
-  it('users null gives Unknown user for assigned issues; hierarchy null gives unknown types and no add rows under parents', () => {
+  it('users null gives Unknown user for assigned issues; hierarchies null gives unknown types and no add rows under parents', () => {
     const epic = mk('E', { typeId: 't-epic', assigneeId: ada.id })
     const s = mk('S', { typeId: 't-story', parentId: epic.id })
-    const { rows } = build([epic, s], { hierarchy: null, users: null })
+    const { rows } = build([epic, s], { hierarchies: null, users: null })
     expect(ids(rows)).toEqual([epic.id, s.id, 'add:root'])
     expect((rows[0] as ListIssueRow).assigneeName).toBe('Unknown user')
     expect((rows[0] as ListIssueRow).typeName).toBeNull()
@@ -311,9 +311,9 @@ describe('buildListRows: add rows', () => {
     expect(ids(build(t.all, { query: q({ q: 'zzzz-nothing' }) }).rows)).toEqual([])
   })
 
-  it('E32: with the hierarchy null only add:root exists as an add row', () => {
+  it('E32: with the hierarchies null only add:root exists as an add row', () => {
     const t = tree()
-    const { rows } = build(t.all, { hierarchy: null })
+    const { rows } = build(t.all, { hierarchies: null })
     expect(rows.filter((r) => r.kind === 'add').map((r) => r.id)).toEqual(['add:root'])
   })
 })
@@ -384,14 +384,14 @@ describe('rowsChanged, siblingNeighbours, visibleMatchIds', () => {
     const rollups = computeRollups(issues)
     const start = performance.now()
     const { rows } = buildListRows({
-      projectId: 'p-brk', issues, hierarchy, users, rollups, query: q({ q: 'login', sort: 'dueDate' }), currentUserId: ada.id,
+      projectId: 'p-brk', issues, hierarchies: [hierarchy], users, rollups, query: q({ q: 'login', sort: 'dueDate' }), currentUserId: ada.id,
       today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none,
     })
     const elapsed = performance.now() - start
     expect(rows.length).toBeGreaterThan(2500)
     expect(elapsed).toBeLessThan(1000)
     const start2 = performance.now()
-    buildListRows({ projectId: 'p-brk', issues, hierarchy, users, rollups, query: EMPTY_LIST_QUERY, currentUserId: null, today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none })
+    buildListRows({ projectId: 'p-brk', issues, hierarchies: [hierarchy], users, rollups, query: EMPTY_LIST_QUERY, currentUserId: null, today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none })
     expect(performance.now() - start2).toBeLessThan(1000)
   })
 })

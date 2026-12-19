@@ -5,6 +5,7 @@ import LegacyProjectRedirect from './features/projects/LegacyProjectRedirect'
 import ProjectRoute from './features/projects/ProjectRoute'
 import HomePage from './pages/HomePage'
 import BoardPage from './pages/BoardPage'
+import HierarchySchemesPage from './pages/HierarchySchemesPage'
 import IssueHierarchyPage from './pages/IssueHierarchyPage'
 import ListPage from './pages/ListPage'
 import LoginPage from './pages/LoginPage'
@@ -34,7 +35,9 @@ export default function App() {
             {/* The old URLs go to the last-used project. */}
             <Route path="/boards" element={<LegacyProjectRedirect page="board" />} />
             <Route path="/list" element={<LegacyProjectRedirect page="list" />} />
-            <Route path="/settings/issue-hierarchy" element={<IssueHierarchyPage />} />
+            <Route path="/settings/hierarchy-schemes" element={<HierarchySchemesPage />} />
+            <Route path="/settings/hierarchy-schemes/:schemeId" element={<IssueHierarchyPage />} />
+            <Route path="/settings/issue-hierarchy" element={<Navigate to="/settings/hierarchy-schemes" replace />} />
             <Route path="*" element={<p>Page not found</p>} />
           </Route>
         </Route>

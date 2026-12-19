@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue, MoveToProjectBody } from '../../../shared/issue.ts'
 import type { Project } from '../../../shared/project.ts'
-import { makeIssue, otherProject, project } from '../../test/fixtures'
+import { makeIssue, otherProject, project, scheme } from '../../test/fixtures'
 import MoveToProjectModal from './MoveToProjectModal'
 
 vi.mock('./fields', async () => await import('../../test/fakeFields'))
@@ -19,7 +19,7 @@ const archived: Project = { ...otherProject, id: 'p-old', key: 'OLD', name: 'Old
 
 function setup(issue: Issue | null, projects: Project[], onMove = vi.fn<(body: MoveToProjectBody) => Promise<void>>(async () => {})) {
   const onClose = vi.fn()
-  render(<MoveToProjectModal open issue={issue} issues={issues} projects={projects} onClose={onClose} onMove={onMove} />)
+  render(<MoveToProjectModal open issue={issue} issues={issues} projects={projects} schemes={[scheme]} onClose={onClose} onMove={onMove} />)
   return { onMove, onClose }
 }
 
@@ -49,7 +49,7 @@ describe('MoveToProjectModal', () => {
     const lone = makeIssue({ id: 'lone', number: 20, typeId: 't-story' })
     const only = makeIssue({ id: 'only', number: 21, typeId: 't-sub', parentId: 'lone' })
     render(
-      <MoveToProjectModal open issue={lone} issues={[lone, only]} projects={[project, otherProject]} onClose={vi.fn()} onMove={vi.fn()} />,
+      <MoveToProjectModal open issue={lone} issues={[lone, only]} projects={[project, otherProject]} schemes={[scheme]} onClose={vi.fn()} onMove={vi.fn()} />,
     )
     expect(screen.getByText('BRK-20 and its 1 child issue get new keys. Their old keys keep working.')).toBeInTheDocument()
   })

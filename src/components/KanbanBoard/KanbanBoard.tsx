@@ -23,8 +23,8 @@ import './KanbanBoard.scss'
 
 interface KanbanBoardProps {
   issues: Issue[]
-  /** The issue types, for card icons. Null when it couldn't be loaded (cards then show no icon). */
-  hierarchy: Hierarchy | null
+  /** The issue types of every scheme the issues use, for card icons. Null when they couldn't be loaded (cards then show no icon). */
+  hierarchies: readonly Hierarchy[] | null
   /** For assignee names and initials. Null when the people couldn't be loaded. */
   users: UserSummary[] | null
   /** 'assignee' shows one swimlane per assignee, 'section' one per section of the project. */
@@ -88,7 +88,7 @@ function nameLaneToggle(row: Element, name: string | undefined) {
 
 export default function KanbanBoard({
   issues,
-  hierarchy,
+  hierarchies,
   users,
   groupBy,
   projectId,
@@ -98,8 +98,8 @@ export default function KanbanBoard({
   readOnly = false,
 }: KanbanBoardProps) {
   const cards = useMemo<CardRecord[]>(
-    () => buildCardRecords(issues, hierarchy, users, todayDateOnly(), { projectId, sections }),
-    [issues, hierarchy, users, projectId, sections],
+    () => buildCardRecords(issues, hierarchies, users, todayDateOnly(), { projectId, sections }),
+    [issues, hierarchies, users, projectId, sections],
   )
   const swimlanes = useMemo(
     () => (groupBy === 'section' ? sectionLanes(sections) : groupBy === 'assignee' ? ASSIGNEE_LANES : null),

@@ -9,7 +9,7 @@ import * as api from '../features/issues/api'
 import * as usersApi from '../features/users/api'
 import { ApiError } from '../lib/api'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
-import { bob, hierarchy, makeIssue, project, users } from '../test/fixtures'
+import { bob, makeIssue, project, scheme, users } from '../test/fixtures'
 import { fakeTree } from '../test/fakeListTreeControls'
 import ListPage from './ListPage'
 
@@ -83,7 +83,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
   fakeTree.reset()
-  vi.mocked(hierarchyApi.getHierarchy).mockResolvedValue(hierarchy)
+  vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue(['Backend'])
   vi.mocked(api.updateIssue).mockImplementation(async (id, changes) => ({
@@ -130,7 +130,7 @@ describe('ListPage: loading, errors, empty', () => {
   })
 
   it('E86: when the hierarchy fails, the banner shows, Type is disabled, types are unknown, drops are refused, quick add works at the top level', async () => {
-    vi.mocked(hierarchyApi.getHierarchy).mockRejectedValue(new Error('no types'))
+    vi.mocked(hierarchyApi.listSchemes).mockRejectedValue(new Error('no types'))
     await renderPage()
     expect(screen.getByText('Could not load issue types: no types')).toBeInTheDocument()
     expect(tb('Type')).toBeDisabled()

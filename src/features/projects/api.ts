@@ -1,3 +1,4 @@
+import type { TypeMap, TypeUsage } from '../../../shared/hierarchy.ts'
 import type { NewProject, Project, ProjectUpdate } from '../../../shared/project.ts'
 import { apiRequest } from '../../lib/api'
 
@@ -55,5 +56,20 @@ export async function deleteSection(projectId: string, sectionId: string, moveTo
       `/api/projects/${projectId}/sections/${sectionId}?moveTo=${encodeURIComponent(moveTo)}`,
       { method: 'DELETE' },
     )
+  ).project
+}
+
+/** The types the project's own issues use, with counts (extra items from other projects aren't counted). */
+export async function getTypeUsage(projectId: string): Promise<TypeUsage[]> {
+  return (await apiRequest<{ types: TypeUsage[] }>(`/api/projects/${projectId}/type-usage`)).types
+}
+
+/** Switches the project to another hierarchy scheme, mapping the types in use. Returns the project. */
+export async function switchScheme(projectId: string, input: { schemeId: string; typeMap?: TypeMap }): Promise<Project> {
+  return (
+    await apiRequest<{ project: Project }>(`/api/projects/${projectId}/scheme`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
   ).project
 }

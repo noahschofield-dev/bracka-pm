@@ -13,6 +13,7 @@ function toProject(row: ProjectRow, previousKeys: string[], sections: ProjectSec
     name: row.name,
     key: row.key,
     description: row.description,
+    schemeId: row.schemeId,
     icon: row.icon as IssueTypeIconName,
     color: row.color,
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,

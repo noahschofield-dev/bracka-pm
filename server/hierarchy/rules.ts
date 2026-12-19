@@ -1,7 +1,7 @@
 // The one place that enforces the issue hierarchy rules. Routes call these functions and
 // never re-implement a rule. Every write that can change the tree or the hierarchy runs
 // inside withHierarchyLock, so the checks below are race-free.
-import { and, asc, eq, ne, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { z } from 'zod'
 import type { ApiErrorBody } from '../../shared/api.ts'
@@ -71,49 +71,103 @@ export function validationErrorResponse(c: Context, error: z.ZodError): Response
   return c.json(body, 400)
 }
 
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+export const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-function ruleError(message: string, field?: string): HierarchyRuleError {
+export function ruleError(message: string, field?: string): HierarchyRuleError {
   return new HierarchyRuleError(message, { field })
 }
 
 // ---------------------------------------------------------------------------------------
 // Loading
 
-export async function loadHierarchy(executor: Executor): Promise<Hierarchy> {
-  const levels = await executor.select().from(hierarchyLevel).orderBy(asc(hierarchyLevel.position))
-  const types = await executor.select().from(issueType).orderBy(asc(issueType.position))
-  const counts = await executor
-    .select({ typeId: issue.typeId, count: sql<number>`count(*)::int` })
-    .from(issue)
-    .groupBy(issue.typeId)
-  const countByType = new Map(counts.map((row) => [row.typeId, row.count]))
-  return {
-    levels: levels.map((level) => ({
-      id: level.id,
-      name: level.name,
-      position: level.position,
-      types: types
-        .filter((type) => type.levelId === level.id)
-        .map((type) => ({
-          id: type.id,
-          levelId: type.levelId,
-          name: type.name,
-          icon: type.icon as IssueTypeIconName,
-          color: type.color,
-          position: type.position,
-          isDefault: type.isDefault,
-          issueCount: countByType.get(type.id) ?? 0,
-        })),
-    })),
-  }
+/** The levels, types and issue counts of one scheme. */
+export async function loadHierarchy(executor: Executor, schemeId: string): Promise<Hierarchy> {
+  const levels = await executor
+    .select()
+    .from(hierarchyLevel)
+    .where(eq(hierarchyLevel.schemeId, schemeId))
+    .orderBy(asc(hierarchyLevel.position))
+  const types =
+    levels.length === 0
+      ? []
+      : await executor
+          .select()
+          .from(issueType)
+          .where(
+            inArray(
+              issueType.levelId,
+              levels.map((level) => level.id),
+            ),
+          )
+          .orderBy(asc(issueType.position))
+  const counts =
+    types.length === 0
+      ? []
+      : await executor
+          .select({ typeId: issue.typeId, count: sql<number>`count(*)::int` })
+          .from(issue)
+          .where(
+            inArray(
+              issue.typeId,
+              types.map((type) => type.id),
+            ),
+          )
+          .groupBy(issue.typeId)
+  return { levels: buildLevels(levels, types, new Map(counts.map((row) => [row.typeId, row.count]))) }
 }
 
-/** How many parent links exist between issues of each pair of types. */
-export async function loadTypeLinks(executor: Executor): Promise<TypeLink[]> {
+/** Joins level and type rows (both already sorted by position) into the shape the API returns. */
+export function buildLevels(
+  levels: (typeof hierarchyLevel.$inferSelect)[],
+  types: (typeof issueType.$inferSelect)[],
+  countByType: Map<string, number>,
+): HierarchyLevel[] {
+  const typesByLevel = new Map<string, IssueType[]>()
+  for (const type of types) {
+    const list = typesByLevel.get(type.levelId) ?? []
+    list.push({
+      id: type.id,
+      levelId: type.levelId,
+      name: type.name,
+      icon: type.icon as IssueTypeIconName,
+      color: type.color,
+      position: type.position,
+      isDefault: type.isDefault,
+      issueCount: countByType.get(type.id) ?? 0,
+    })
+    typesByLevel.set(type.levelId, list)
+  }
+  return levels.map((level) => ({
+    id: level.id,
+    name: level.name,
+    position: level.position,
+    types: typesByLevel.get(level.id) ?? [],
+  }))
+}
+
+/** The hierarchy of the scheme a project uses. A project that doesn't exist is a 400 on `projectId`. */
+export async function loadProjectHierarchy(executor: Executor, projectId: string): Promise<Hierarchy> {
+  const [row] = await executor.select({ schemeId: project.schemeId }).from(project).where(eq(project.id, projectId))
+  if (!row) throw ruleError('Project not found', 'projectId')
+  return loadHierarchy(executor, row.schemeId)
+}
+
+/** A condition on alias `c` (the child issue) that holds for the issues whose type is in the scheme. */
+export function childInScheme(schemeId: string): SQL {
+  return sql`c.type_id in (
+    select t.id from issue_type t join hierarchy_level l on l.id = t.level_id where l.scheme_id = ${schemeId}::uuid
+  )`
+}
+
+/**
+ * How many parent links exist between issues of each pair of types. `childWhere` is a condition on
+ * alias `c` (the child issue) that limits which links are counted.
+ */
+export async function loadTypeLinks(executor: Executor, childWhere: SQL = sql`true`): Promise<TypeLink[]> {
   const result = await executor.execute<{ child_type_id: string; parent_type_id: string; count: number }>(sql`
     select c.type_id as child_type_id, p.type_id as parent_type_id, count(*)::int as count
     from issue c join issue p on c.parent_id = p.id
+    where ${childWhere}
     group by 1, 2
   `)
   return result.rows.map((row) => ({
@@ -147,10 +201,14 @@ function assertSameProject(subjectProjectId: string, other: KeyedIssueRow, field
   )
 }
 
-/** Issues that are on one side of the given type links (children, parents, or both). */
-async function linkedConflicts(
+/**
+ * Issues that are on one side of the given type links (children, parents, or both). `childWhere`
+ * limits the links to child issues matching a condition on alias `c`.
+ */
+export async function linkedConflicts(
   executor: Executor,
   sides: { child?: TypeLink[]; parent?: TypeLink[] },
+  childWhere: SQL = sql`true`,
 ): Promise<HierarchyConflicts> {
   const cond = (links: TypeLink[]) =>
     sql.join(
@@ -159,9 +217,9 @@ async function linkedConflicts(
     )
   const branches: SQL[] = []
   if (sides.child?.length)
-    branches.push(sql`select c.id from issue c join issue p on c.parent_id = p.id where ${cond(sides.child)}`)
+    branches.push(sql`select c.id from issue c join issue p on c.parent_id = p.id where (${cond(sides.child)}) and ${childWhere}`)
   if (sides.parent?.length)
-    branches.push(sql`select p.id from issue c join issue p on c.parent_id = p.id where ${cond(sides.parent)}`)
+    branches.push(sql`select p.id from issue c join issue p on c.parent_id = p.id where (${cond(sides.parent)}) and ${childWhere}`)
   if (branches.length === 0) return { count: 0, issues: [] }
   return conflictsFor(executor, sql`${issue.id} in (${sql.join(branches, sql` union `)})`)
 }
@@ -307,7 +365,7 @@ export async function resolveCreateType(
   executor: Executor,
   input: { projectId: string; typeId?: string; parentId?: string },
 ): Promise<{ typeId: string; parentId: string | null }> {
-  const h = await loadHierarchy(executor)
+  const h = await loadProjectHierarchy(executor, input.projectId)
 
   let parent: KeyedIssueRow | null = null
   if (input.parentId) {
@@ -350,7 +408,7 @@ export async function checkIssueUpdate(
 ): Promise<{ sectionId?: string | null }> {
   const current = await getIssueRow(executor, id)
   if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
-  const h = await loadHierarchy(executor)
+  const h = await loadProjectHierarchy(executor, current.projectId)
 
   const newType = body.typeId !== undefined ? findType(h, body.typeId) : null
   if (body.typeId !== undefined && !newType) throw ruleError('Issue type not found', 'typeId')
@@ -445,7 +503,7 @@ export async function planMove(
     if (!parent) throw ruleError('Parent issue not found', 'parentId')
     assertSameProject(current.projectId, parent, 'parentId', 'parent')
     await assertNoCycle(executor, current, body.parentId)
-    assertParentAllowed(await loadHierarchy(executor), current.typeId, {
+    assertParentAllowed(await loadProjectHierarchy(executor, current.projectId), current.typeId, {
       key: issueKey(parent.projectKey, parent.number),
       typeId: parent.typeId,
     })
@@ -551,7 +609,7 @@ function outOfRange(): HierarchyRuleError {
   return ruleError('Position is out of range', 'position')
 }
 
-/** I3: names are unique (case-insensitive) among levels, and among types across all levels. */
+/** I3: names are unique (case-insensitive) among the levels of a scheme, and among its types across all levels. */
 export function assertUniqueName(h: Hierarchy, kind: 'level' | 'type', name: string, excludeId?: string): void {
   const wanted = name.trim().toLowerCase()
   const existing: { id: string; name: string }[] =
@@ -575,7 +633,12 @@ export function moveItem<T>(items: T[], from: number, to: number): T[] {
 }
 
 /** Adding a level in the middle is refused when issues have parents across the gap. */
-export async function checkLevelInsert(executor: Executor, h: Hierarchy, position: number): Promise<void> {
+export async function checkLevelInsert(
+  executor: Executor,
+  schemeId: string,
+  h: Hierarchy,
+  position: number,
+): Promise<void> {
   const n = h.levels.length
   if (position > n) throw outOfRange()
   if (position === 0 || position === n) return
@@ -583,11 +646,11 @@ export async function checkLevelInsert(executor: Executor, h: Hierarchy, positio
   const lower = h.levels[position]
   const upperIds = new Set(upper.types.map((t) => t.id))
   const lowerIds = new Set(lower.types.map((t) => t.id))
-  const links = (await loadTypeLinks(executor)).filter(
+  const links = (await loadTypeLinks(executor, childInScheme(schemeId))).filter(
     (l) => upperIds.has(l.parentTypeId) && lowerIds.has(l.childTypeId),
   )
   if (links.length === 0) return
-  const conflicts = await linkedConflicts(executor, { child: links })
+  const conflicts = await linkedConflicts(executor, { child: links }, childInScheme(schemeId))
   throw new HierarchyRuleError(
     `Can't add a level between "${upper.name}" and "${lower.name}": ${plural(conflicts.count, 'issue')} on "${lower.name}" have a parent on "${upper.name}". Remove those parent links first.`,
     { conflicts },
@@ -597,6 +660,7 @@ export async function checkLevelInsert(executor: Executor, h: Hierarchy, positio
 /** Reordering levels is refused when it would break a parent link. */
 export async function checkLevelMove(
   executor: Executor,
+  schemeId: string,
   h: Hierarchy,
   level: HierarchyLevel,
   position: number,
@@ -604,9 +668,9 @@ export async function checkLevelMove(
   if (position > h.levels.length - 1) throw outOfRange()
   const reordered = moveItem(h.levels, level.position, position)
   const indexes = levelIndexByType({ levels: reordered })
-  const broken = brokenLinks(await loadTypeLinks(executor), indexes)
+  const broken = brokenLinks(await loadTypeLinks(executor, childInScheme(schemeId)), indexes)
   if (broken.length === 0) return
-  const conflicts = await linkedConflicts(executor, { child: broken })
+  const conflicts = await linkedConflicts(executor, { child: broken }, childInScheme(schemeId))
   throw new HierarchyRuleError(
     `Can't move the "${level.name}" level there: ${plural(conflicts.count, 'issue')} would no longer be one level below their parent. Remove those parent links first.`,
     { conflicts },
@@ -637,6 +701,7 @@ export async function checkLevelDelete(executor: Executor, h: Hierarchy, level: 
  */
 export async function checkTypeMove(
   executor: Executor,
+  schemeId: string,
   h: Hierarchy,
   type: IssueType,
   target: HierarchyLevel,
@@ -647,14 +712,18 @@ export async function checkTypeMove(
   if (target.id === type.levelId) return
   const indexes = levelIndexByType(h)
   indexes.set(type.id, target.position)
-  const broken = brokenLinks(await loadTypeLinks(executor), indexes).filter(
+  const broken = brokenLinks(await loadTypeLinks(executor, childInScheme(schemeId)), indexes).filter(
     (l) => l.childTypeId === type.id || l.parentTypeId === type.id,
   )
   if (broken.length === 0) return
-  const conflicts = await linkedConflicts(executor, {
-    child: broken.filter((l) => l.childTypeId === type.id),
-    parent: broken.filter((l) => l.parentTypeId === type.id),
-  })
+  const conflicts = await linkedConflicts(
+    executor,
+    {
+      child: broken.filter((l) => l.childTypeId === type.id),
+      parent: broken.filter((l) => l.parentTypeId === type.id),
+    },
+    childInScheme(schemeId),
+  )
   throw new HierarchyRuleError(
     `Can't move the "${type.name}" type to "${target.name}": ${plural(conflicts.count, 'issue')} of that type have a parent or child issues that would no longer be one level apart. Remove those links first.`,
     { conflicts },

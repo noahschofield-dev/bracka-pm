@@ -8,7 +8,7 @@ import {
   XIcon,
 } from '@phosphor-icons/react'
 import PageButton from '../../components/Buttons/PageButton'
-import type { Hierarchy } from '../../../shared/hierarchy.ts'
+import type { HierarchyScheme } from '../../../shared/hierarchy.ts'
 import {
   ISSUE_PRIORITIES,
   ISSUE_PRIORITY_LABELS,
@@ -28,7 +28,8 @@ import { EMPTY_LIST_QUERY, SEARCH_MAX, type ListDueFilter, type ListQuery } from
 interface ListToolbarProps {
   query: ListQuery
   onChange: (query: ListQuery) => void
-  hierarchy: Hierarchy | null
+  /** The schemes the listed issues use, the open project's first. Null when they couldn't be loaded. */
+  hierarchies: HierarchyScheme[] | null
   /** Null when the people couldn't be loaded. */
   users: UserSummary[] | null
   labels: string[]
@@ -73,7 +74,7 @@ function Field({ id, label, children }: { id: string; label: string; children: R
 export default function ListToolbar({
   query,
   onChange,
-  hierarchy,
+  hierarchies,
   users,
   labels,
   currentUser,
@@ -114,14 +115,17 @@ export default function ListToolbar({
 
   const typeOptions = useMemo(
     () =>
-      (hierarchy?.levels ?? []).flatMap((level) =>
-        level.types.map((type) => ({
-          value: type.id,
-          label: type.name,
-          icon: <IssueTypeIcon icon={type.icon} color={type.color} />,
-        })),
+      (hierarchies ?? []).flatMap((scheme, index) =>
+        scheme.levels.flatMap((level) =>
+          level.types.map((type) => ({
+            value: type.id,
+            // The first scheme (the open project's) keeps plain names. Types of other schemes say which scheme they are in.
+            label: index === 0 ? type.name : `${type.name} (${scheme.name})`,
+            icon: <IssueTypeIcon icon={type.icon} color={type.color} />,
+          })),
+        ),
       ),
-    [hierarchy],
+    [hierarchies],
   )
   const knownTypeIds = new Set(typeOptions.map((o) => o.value))
   const assigneeOptions = useMemo(
@@ -171,7 +175,7 @@ export default function ListToolbar({
           value={query.types.filter((id) => knownTypeIds.has(id))}
           onChange={(types) => set({ types })}
           placeholder="Any type"
-          disabled={hierarchy === null}
+          disabled={hierarchies === null}
         />
       </Field>
       <Field id="list-filter-status" label="Status">

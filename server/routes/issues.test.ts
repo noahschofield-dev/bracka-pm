@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
-import { createIssue, getHierarchy, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, getHierarchy, hierarchyPath, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
 afterAll(closeDatabase)
@@ -106,7 +106,7 @@ describe('E18-E19: create defaults', () => {
   it('E19: level below is empty -> 400 no issue types yet', async () => {
     const { cookie } = await signUp()
     const ids = await defaultTypeIds()
-    expect((await api(`/api/hierarchy/types/${ids['Sub-task']}`, { ...send('DELETE'), cookie })).status).toBe(200)
+    expect((await api(`${await hierarchyPath()}/types/${ids['Sub-task']}`, { ...send('DELETE'), cookie })).status).toBe(200)
     expect((await getHierarchy(cookie)).levels[2].types).toHaveLength(0)
     const story = await createIssue(cookie, { title: 'Story', typeId: ids.Story })
     const res = await api('/api/issues', { ...send('POST', { projectId: await defaultProjectId(), title: 'Child', parentId: story.id }), cookie })

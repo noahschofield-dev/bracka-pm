@@ -141,6 +141,7 @@ const moveBody = z
 const moveToProjectBody = z.object({
   projectId: projectIdSchema,
   detach: z.boolean('detach must be true or false').optional(),
+  typeMap: z.record(z.uuid('Invalid type id'), z.uuid('Invalid type id'), 'typeMap must be an object of type ids').optional(),
 })
 
 const addToProjectBody = z.object({ projectId: projectIdSchema })

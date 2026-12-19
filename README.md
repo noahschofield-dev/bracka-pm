@@ -96,25 +96,25 @@ volume, so otherwise the app fails with `password authentication failed for user
 ├── .claude/                  Claude Code agents, /pipeline command, settings and guard hook
 ├── pipeline/                 Pipeline run folders (git-ignored) and requests/ (feature briefs, committed)
 ├── server/                   Node API (not bundled with the frontend)
-│   ├── app.ts                Hono app: mounts auth, issues, projects, hierarchy, health, example protected route
+│   ├── app.ts                Hono app: mounts auth, issues, projects, hierarchy schemes, health, example protected route
 │   ├── index.ts              Starts the HTTP server for app.ts
 │   ├── test/                 Test database setup and API test helpers
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
 │   ├── routes/issues.ts      Issues API (list, by-key lookup, create, update, bulk update, move, move to project, children, ancestors)
-│   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore, sections)
-│   ├── routes/hierarchy.ts   Issue hierarchy API (levels and issue types)
+│   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore, sections, type usage, change scheme)
+│   ├── routes/hierarchy-schemes.ts   Hierarchy schemes API (schemes, levels and issue types)
 │   ├── routes/users.ts       GET /api/users (id, name, email for the assignee and reporter pickers)
 │   ├── routes/labels.ts      GET /api/labels (every label used so far)
 │   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels, bulk label helpers)
-│   ├── hierarchy/            rules.ts (the one place hierarchy rules live), queries.ts (roll-ups, ancestors), defaults.ts (default hierarchy)
-│   ├── projects/             rules.ts (archived = read-only, key rules, number allocation, moving a subtree), queries.ts (projects with their sections, key lookup, extra projects of issues), sections.ts (section rules), placements.ts (which projects an issue is in, and its section in each), defaults.ts (the default project BRK and its first section)
+│   ├── hierarchy/            rules.ts (the one place hierarchy rules live), schemes.ts (schemes: load, create, copy, rename, delete, type mapping), queries.ts (roll-ups, ancestors), defaults.ts (default scheme and hierarchy)
+│   ├── projects/             rules.ts (archived = read-only, key rules, number allocation, moving a subtree), queries.ts (projects with their sections, key lookup, extra projects of issues), sections.ts (section rules), placements.ts (which projects an issue is in, and its section in each), scheme.ts (switching a project's hierarchy scheme), defaults.ts (the default project BRK and its first section)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
 │   └── db/
 │       ├── index.ts          pg Pool + Drizzle instance
 │       ├── schema.ts         Schema entry point: re-exports every table file
 │       ├── issue-schema.ts   The `issue`, `issue_key_alias` and `issue_project` tables
-│       ├── hierarchy-schema.ts   The `hierarchy_level` and `issue_type` tables
+│       ├── hierarchy-schema.ts   The `hierarchy_scheme`, `hierarchy_level` and `issue_type` tables
 │       ├── project-schema.ts The `project`, `project_key_alias` and `project_section` tables
 │       ├── label-schema.ts   The `label` and `issue_label` tables
 │       ├── auth-schema.ts    GENERATED auth tables (user, session, account, verification)
@@ -127,12 +127,12 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── auth/ProtectedRoute.tsx   Redirects to /login when signed out
     ├── hooks/useModalFocus.ts    Focus handling for Modal and SidePanel
     ├── hooks/useKeyboardShortcut.ts   Single-key shortcuts that ignore typing in fields (the C shortcut)
-    ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk, projects and sections), useIssueLookups (hierarchy, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, IssueProjects (the panel's Projects section), RichTextView, EditableText
+    ├── features/issues/      api.ts, useIssues (state, optimistic updates, move, bulk, projects and sections), useIssueLookups (hierarchy schemes, people and labels for the issue pages), CreateIssueModal, IssueDetailsPanel, IssueProjects (the panel's Projects section), RichTextView, EditableText
     ├── features/issues/fields/   Thin wrappers around the Syncfusion pickers and the rich text editor (the only place they are imported). `MultiOptionSelect` is the checkbox multi-select the List filters use
     ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal, MoveIssueModal
-    ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, SectionModal and DeleteSectionModal (the Sections page dialogs), placement.ts (an issue's rank and section in one project), projectPrefs (last-used project), useNavProject
+    ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, ChangeSchemeModal, SectionModal and DeleteSectionModal (the Sections page dialogs), placement.ts (an issue's rank and section in one project), projectPrefs (last-used project), useNavProject
     ├── features/users/       api.ts (GET /api/users)
-    ├── features/hierarchy/   Issue hierarchy settings: HierarchyEditor, LevelModal, IssueTypeModal, IconColorFields (icon and color pickers, also used by ProjectModal), ConflictAlert, IssueTypeIcon
+    ├── features/hierarchy/   Hierarchy schemes: HierarchyEditor (one scheme), SchemeModal, LevelModal, IssueTypeModal, TypeMappingFields (choose a type in the new scheme, used when switching or moving), schemes.ts (find an issue's or project's scheme), IconColorFields (icon and color pickers, also used by ProjectModal), ConflictAlert, IssueTypeIcon
     ├── components/
     │   ├── Layout/           Signed-in frame: Header + SideNav + routed page
     │   ├── Header/           Top bar: menu toggle, BRACKA wordmark, user menu (sign out)
@@ -144,7 +144,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── FormField/        Label + error wrapper and the `.form-control` input style
     │   ├── UserAvatar/       Circle with a user's initials
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides, card template and SwimlaneHeader (the lane name template)
-    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, IssueHierarchyPage
+    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, HierarchySchemesPage, IssueHierarchyPage (one scheme's editor)
     ├── test/setup.ts         Testing Library setup for frontend tests
     └── styles/               _tokens.scss (variables), global.scss (base styles)
 ```
@@ -320,8 +320,19 @@ create, edit, archive and restore every project (there are no per-project permis
 - The Create dialog has a **Project** field (default: the current one; locked in "Add child issue"). Picking
   another project clears Parent and offers that project's issues. After creating in another project, the
   board shows a notice with a link to that board.
-- The **hierarchy** (levels and types) is still global and shared by every project. Issues in an archived
+- **Hierarchy scheme.** Every project uses one hierarchy scheme (`project.scheme_id`, `Project.schemeId`): the
+  levels and issue types its issues use (see "Issue hierarchy"). The Create dialog has a **Hierarchy scheme**
+  field (the default scheme is preselected; if the schemes can't be loaded it says so and the default is used).
+  For an existing project, the **Hierarchy** button on its row of the Projects page opens a dialog that
+  switches the scheme: every type the project's items use must be mapped to a type of the new scheme
+  (same-named types are preselected, the rest must be chosen). It applies in one transaction, or is refused with
+  the items in the way (a parent link must stay exactly one level apart). Nothing is detached, and items'
+  "Updated" dates don't change. An archived project can't switch until it is restored. Issues in an archived
   project can still block a hierarchy change; restore the project to fix them.
+- **Moving between schemes.** "Move to another project…" also asks for a type mapping (for the types in the
+  moved subtree) when the target project uses another scheme. An item shown in several projects keeps the
+  types and rules of its **home** project everywhere, so the board and list of a project on another scheme show
+  its icon and name from the home scheme, and the Type filter tells same-named types apart by scheme name.
 
 **Sections and items in several projects** (phase 2)
 - **Sections.** Every project has ordered sections and starts with one, "Untitled section". An item **without a
@@ -384,13 +395,15 @@ process still running the old code can't create root items without a section, so
 | Method and path | Body | Result |
 |---|---|---|
 | `GET /api/projects` | none | `{ projects: Project[] }`, archived ones included, ordered by name. Each has `previousKeys` |
-| `POST /api/projects` | `{ name, key, description?, icon?, color? }` | `201 { project }`. `400 { error, field }` for a bad or taken key (`field: 'key'`) |
-| `PATCH /api/projects/:id` | any of the create fields (`description: null` clears it), at least one | `{ project }`. `400` if the project is archived |
+| `POST /api/projects` | `{ name, key, description?, icon?, color?, schemeId? }` | `201 { project }`. `schemeId` defaults to the default scheme; unknown `400` (`field: 'schemeId'`). `400 { error, field }` for a bad or taken key (`field: 'key'`) |
+| `PATCH /api/projects/:id` | any of `name, key, description, icon, color` (`description: null` clears it), at least one. `schemeId` isn't accepted here | `{ project }`. `400` if the project is archived |
+| `GET /api/projects/:id/type-usage` | none | `{ types: [{ typeId, name, count }] }`: the types the project's own items use (extra items from other projects aren't counted), by level then type. Works for archived projects |
+| `POST /api/projects/:id/scheme` | `{ schemeId, typeMap? }` | `{ project }`. `typeMap` maps each type in use to a type of the new scheme. `400` `Choose a type in "<scheme>" for …` (`field: 'typeMap'`) when one is missing, or the refusal with `conflicts` when parent links would break. Switching to the current scheme is a no-op (200) |
 | `POST /api/projects/:id/archive` | none | `{ project }`. Archiving twice is fine (200, date unchanged) |
 | `POST /api/projects/:id/restore` | none | `{ project }`. Restoring an active project is fine (200, unchanged) |
 | `GET /api/issues?projectId=` | none | one project's issues (see "Issues and the board") |
 | `GET /api/issues/by-key/:key` | none | `{ issue }` for `BRK-12` (any letter case, current or former project key, current or former number); `404` otherwise. No page uses it yet |
-| `POST /api/issues/:id/move-to-project` | `{ projectId, detach? }` | `{ issue, movedIds }` (moved ids, root first). `detach: true` is required when the issue has a parent. Moving to a project the issue is already in makes it the home project |
+| `POST /api/issues/:id/move-to-project` | `{ projectId, detach?, typeMap? }` | `{ issue, movedIds }` (moved ids, root first). `detach: true` is required when the issue has a parent. `typeMap` is required (for every type in the subtree) when the target project uses another scheme, and ignored otherwise. Moving to a project the issue is already in makes it the home project |
 | `POST /api/projects/:id/sections` | `{ name }` (1 to 100 characters, trimmed) | `201 { project }`, the section added last |
 | `PATCH /api/projects/:id/sections/:sectionId` | `{ name?, position? }`, at least one | `{ project }`. `400` `Position is out of range` (`field: 'position'`) beyond the last position |
 | `DELETE /api/projects/:id/sections/:sectionId?moveTo=<sectionId>` | none | `{ project }`. `moveTo` is required and must be another section of the same project (`400`, `field: 'moveTo'`); the only section can't be deleted |
@@ -633,6 +646,9 @@ item's home project.
 - **Search, filters and sort.** Search matches the key (`BRK-12` or `12`) or the summary. Filter by
   type, status, assignee ("Me" and "Unassigned" included), priority, label and due date ("Overdue" =
   due before today and not Done; "Due this week" = today through Sunday, weeks run Monday to Sunday).
+  The Type filter lists the open project's types by name. When items from a project on another hierarchy
+  scheme are listed, their types are added as "Task (<scheme name>)", so same-named types stay apart. A type id
+  in the URL from a scheme that isn't listed is ignored.
   Values inside one filter are OR, different filters are AND. Matches are shown with all their
   ancestors, which appear muted ("context"); children of a match are shown only if they match too.
   While searching or filtering every shown parent is open. **Sort by** orders siblings only (children
@@ -692,17 +708,38 @@ starting point and left in place. If storage is unavailable they just aren't rem
 
 Every issue has a **type**. Types live on ordered **levels**, and an issue's parent must be on
 the level **directly above** its own. You can add as many levels and types as you like on the
-**Issue hierarchy** settings page (`/settings/issue-hierarchy`, "HIERARCHY" in the side nav).
-The hierarchy is global: every signed-in user shares it and may edit it (like everything else
-today). When workspaces arrive, `hierarchy_level` gets a `workspace_id`.
+**Hierarchy schemes** settings pages (`/settings/hierarchy-schemes`, "HIERARCHY" in the side nav).
+Levels and types belong to a named **hierarchy scheme**, and each project uses exactly one scheme (several
+projects can share one). Every signed-in user may manage schemes (like everything else today). When
+workspaces arrive, `hierarchy_scheme` gets a `workspace_id`.
+
+**Schemes**
+- **The default scheme** is "Default (Jira-style)": migration `0014` turned the one global hierarchy into it, and
+  every project uses it at first. It is used for new projects unless another is picked. It can be renamed and
+  edited, but not deleted, and no other scheme can be made the default yet.
+- **Create** a scheme empty (one level "Standard" with one default type "Task") or as a **copy** of another (same
+  levels, types, icons, colors and default type, with new ids). Editing a copy never changes its source.
+- **Rename** and **delete** are on the schemes page. A scheme that any project uses (archived ones count) can't
+  be deleted; the message names the projects. Deleting removes its levels and types.
+- **Editing a shared scheme** affects every project that uses it. A refused edit lists conflicting items from
+  every project that uses the scheme.
+- **Isolation.** Names, the default type and the link checks are per scheme: the same level or type name can
+  exist in two schemes, "Make default" only changes the scheme it is in, and reordering levels in one scheme is
+  never blocked by parent links in another.
+- Invariants (kept under `withHierarchyLock`): **I14** an issue's type belongs to the scheme of its home project;
+  **I15** exactly one scheme is the default and every scheme has at least one level and exactly one default type;
+  **I3** level and type names are unique within a scheme (scheme names are unique too), case-insensitive.
+- `hierarchy_scheme.mode`, `max_depth` and `depth_labels` exist for a later phase. Nothing reads them yet:
+  every scheme is strict.
 
 **Concepts**
 - **Level:** a named row in the hierarchy, top first (position 0 is the top). A level can hold
   several types, or none yet.
 - **Type:** a name, an icon and a color on one level. Names are unique (case-insensitive), levels
-  among levels and types across the whole hierarchy, 1 to 50 characters.
-- **Default type:** exactly one type is the default (Task at first). `POST /api/issues` without a
-  `typeId` uses it, so the Create dialog keeps working. It can't be deleted; make another type the
+  among the levels and types across all the levels of **one scheme**, 1 to 50 characters.
+- **Default type:** exactly one type per scheme is the default (Task at first). `POST /api/issues` without a
+  `typeId` uses the default type of the project's scheme, so the Create dialog keeps working. A `typeId` from
+  another scheme is refused with `400 Issue type not found`. It can't be deleted; make another type the
   default first.
 - **Parents:** top-level issues have no parent. Issues below the top level may have no parent
   too, but if they have one it must be on the level directly above.
@@ -710,7 +747,7 @@ today). When workspaces arrive, `hierarchy_level` gets a `workspace_id`.
   `<KEY>-<number>`.
 - **Several projects:** only issues without a parent can be in other projects, and an issue that is in other
   projects can't be given a parent until it's removed from them (the server refuses and names them).
-- **Projects:** the hierarchy is global, shared by every project. A parent must also be in the **same
+- **Projects:** each project uses one scheme (see above). A parent must also be in the **same
   project** as its child (checked before the level rule); the server refuses a parent from another project.
 
 **The default hierarchy** (seeded by migration `0003_seed_default_hierarchy`): the levels are
@@ -752,28 +789,51 @@ The API's `rollup` stays authoritative.
 transaction that first takes a Postgres advisory lock (`withHierarchyLock`), so checks and writes
 can't race. Status or title edits (board drags) don't take the lock.
 
-**Hierarchy API** (all require a signed-in user; every mutation returns the whole `{ hierarchy }`)
+**Hierarchy schemes API** (all require a signed-in user; level and type writes return the whole `{ hierarchy }` of that scheme). `/api/hierarchy` no longer exists.
 
 | Method and path | Body | Result |
 |---|---|---|
-| `GET /api/hierarchy` | none | `{ hierarchy: { levels: [{ id, name, position, types: [...] }] } }`. Each type has `icon`, `color`, `position`, `isDefault` and `issueCount` |
-| `POST /api/hierarchy/levels` | `{ name, position }` | `201`. `position` 0 to the number of levels |
-| `PATCH /api/hierarchy/levels/:id` | any of `{ name, position }` | `200`; `400` if it would break a link |
-| `DELETE /api/hierarchy/levels/:id` | none | `200`; `400` if refused |
-| `POST /api/hierarchy/types` | `{ levelId, name, icon, color, position? }` | `201`. Icons come from `ISSUE_TYPE_ICONS`, color is `#rrggbb` |
-| `PATCH /api/hierarchy/types/:id` | any of `{ name, icon, color, levelId, position, isDefault: true }` | `200`; `400` if refused |
-| `DELETE /api/hierarchy/types/:id` | none | `200`; `400` if refused |
+| `GET /api/hierarchy-schemes` | none | `{ schemes: HierarchyScheme[] }`: the default first, then by name. Each has `id`, `name`, `isDefault`, `projectCount` (archived projects count) and `levels: [{ id, name, position, types: [...] }]`. Each type has `icon`, `color`, `position`, `isDefault` and `issueCount` |
+| `GET /api/hierarchy-schemes/:id` | none | `{ scheme }` |
+| `POST /api/hierarchy-schemes` | `{ name, copyFromId? }` | `201 { scheme }`. Name 1 to 50 characters, unique (`400`, `field: 'name'`). Unknown `copyFromId` is `400` |
+| `PATCH /api/hierarchy-schemes/:id` | `{ name }` | `{ scheme }`. Renaming to its own name in another letter case is fine |
+| `DELETE /api/hierarchy-schemes/:id` | none | `{ ok: true }`; `400` for the default scheme or one a project uses |
+| `POST /api/hierarchy-schemes/:id/levels` | `{ name, position }` | `201`. `position` 0 to the number of levels |
+| `PATCH /api/hierarchy-schemes/:id/levels/:levelId` | any of `{ name, position }` | `200`; `400` if it would break a link |
+| `DELETE /api/hierarchy-schemes/:id/levels/:levelId` | none | `200`; `400` if refused |
+| `POST /api/hierarchy-schemes/:id/types` | `{ levelId, name, icon, color, position? }` | `201`. Icons come from `ISSUE_TYPE_ICONS`, color is `#rrggbb`. A `levelId` of another scheme is `400 Level not found` |
+| `PATCH /api/hierarchy-schemes/:id/types/:typeId` | any of `{ name, icon, color, levelId, position, isDefault: true }` | `200`; `400` if refused |
+| `DELETE /api/hierarchy-schemes/:id/types/:typeId` | none | `200`; `400` if refused |
 
-**Using the settings page.** Each level is a card with its types. Use the buttons (rename, move
+An id that isn't a uuid, or a scheme, level or type that isn't found (a level or type of another scheme counts
+as unknown) gives `404 { error: 'Not found' }`.
+
+**Using the settings pages.** `/settings/hierarchy-schemes` lists the schemes (levels as "Epic > Standard > Sub-task",
+how many projects use each) with **Create scheme** ("Start from" a copy of any scheme, or empty), **Rename** and
+**Delete** (asks first; a refusal shows in the page's alert). A name opens `/settings/hierarchy-schemes/<id>`, the
+editor of that scheme ("All schemes" goes back; `/settings/issue-hierarchy` redirects to the list). In the
+editor each level is a card with its types. Use the buttons (rename, move
 up/down, delete, add type) or drag the handles with the mouse: drag a level to reorder, drag a
 type to reorder or into another level. Buttons are the keyboard path and every move is announced
 to screen readers. "Add level" (top right) adds at the bottom; the "+" buttons between cards add
 above, between and below.
 
-**Database.** Tables `hierarchy_level` (`id`, `name`, `position`) and `issue_type` (`id`,
-`level_id` cascade, `name`, `icon`, `color`, `position`, `is_default`), plus `issue.type_id`,
-`issue.parent_id` (restrict) and `issue.rank` (unique). Migrations `0002` to `0004` add them,
-seed the default hierarchy and make the new columns `NOT NULL`.
+**Database.** Tables `hierarchy_scheme` (`id`, `name`, `mode` enum `strict`/`flexible`/`free` default `strict`,
+`max_depth` 1 to 50 or null, `depth_labels` jsonb, `is_default`, `created_at`), `hierarchy_level` (`id`,
+`scheme_id` cascade, `name`, `position`) and `issue_type` (`id`, `level_id` cascade, `name`, `icon`, `color`,
+`position`, `is_default`), plus `project.scheme_id` (restrict), `issue.type_id`, `issue.parent_id` (restrict) and
+`issue.rank` (unique). Migrations `0002` to `0004` added the hierarchy, seeded it and made the new columns `NOT NULL`.
+
+**Migrations `0013` to `0015`** (schemes). `0013` creates `hierarchy_scheme` and adds the two nullable `scheme_id`
+columns. `0014_seed_hierarchy_scheme` is hand-written data SQL: it inserts "Default (Jira-style)" and sets
+`scheme_id` on every existing level and project (nothing else changes, `project.updated_at` included). `0015`
+makes both columns `NOT NULL`, after which an API process still running the old code can't create levels or
+projects, so run `npm run db:migrate` and then restart the API.
+
+**Switching a project's scheme and moving between schemes** use one type mapping (`checkTypeMapping` in
+`server/hierarchy/schemes.ts`): every type in use must map to a type of the target scheme, and every parent link
+among the affected items must stay exactly one level apart after mapping. Otherwise nothing is written and the
+refusal lists the children in the way. The types are then replaced in one `UPDATE`. See `server/projects/scheme.ts`.
 
 ## Styling
 
@@ -839,7 +899,9 @@ const res = await api('/api/issues', { cookie })
 
 `resetDatabase()` also re-seeds the default hierarchy (Epic > Standard > Sub-task) and the default project
 `BRK`, so every test starts with them; `defaultTypeIds()` returns the seeded type ids by name and
-`defaultProjectId()` the id of `BRK` and `defaultSectionId()` the id of its first section. `server/test/project-helpers.ts` has
+`defaultProjectId()` the id of `BRK`, `defaultSectionId()` the id of its first section and `defaultSchemeId()` the id of the default
+hierarchy scheme (`seedDefaultProject` takes the scheme id). `createScheme` and `getHierarchy(cookie, schemeId?)` (in `tree-helpers.ts`)
+and `switchScheme` (in `project-helpers.ts`) call the schemes API; `hierarchyPath()` is the URL prefix of the default scheme's level and type routes. `server/test/project-helpers.ts` has
 `addToProject`, `removeFromProject`, `setSection`, `createSection`, `updateSection` and `deleteSection`. Issues inserted directly
 (not through the API) need a `sectionId` when they have no parent. The `createIssue` and `listIssues` helpers in `server/test/tree-helpers.ts`
 use `BRK` when no `projectId` is given. `server/db/migrations.test.ts`
@@ -909,6 +971,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Flexible hierarchy (phase 1): schemes per project.** Levels and issue types now belong to a hierarchy scheme (table `hierarchy_scheme`), and each project uses one (`project.scheme_id`). Schemes are managed at `/settings/hierarchy-schemes` (create, copy, rename, delete, edit), and a project's scheme is chosen when it's created or changed from the Projects page, mapping the types in use. Moving an item to a project on another scheme also asks for a type mapping. `/api/hierarchy-schemes` replaces `/api/hierarchy`, which is removed. Migrations `0013` to `0015` turn the existing hierarchy into the scheme "Default (Jira-style)", used by every project; nothing else changes. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Projects (phase 2): sections and multi-homing.** Projects have ordered sections (table `project_section`, `issue.section_id`), managed at `/p/<KEY>/sections`. An item without a parent can be in several projects (table `issue_project`), with its own section and order in each, one key, and its sub-items alongside. Added Group by section on the board, a Projects section in the details panel, and the section and membership routes. `GET /api/issues?projectId=` now also returns items added from other projects. Swimlane headers are now rendered as text, so a user or section name can't inject HTML. Migrations `0010` to `0012` give every project an "Untitled section" and put every item without a parent in it. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Projects (phase 1):** every issue now belongs to a project with its own key and numbering (tables `project`, `project_key_alias`, `issue_key_alias`; `issue.project_id`). Migrations `0007` to `0009` create the project Bracka (`BRK`), move every existing issue into it with its number unchanged, and replace the global number identity with a counter per project. Added the Projects page, a project switcher, board and list at `/p/<KEY>/…`, archiving, Move to another project, `/api/projects`, and `GET /api/issues/by-key/:key`. `GET` and `POST /api/issues` now require `projectId`. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Public repo rule:** `CLAUDE.md` now states the repository is public, so no real company, customer or personal data goes into code, tests, docs, briefs, commits or PRs.

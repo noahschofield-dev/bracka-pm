@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Hierarchy } from '../../../shared/hierarchy.ts'
+import type { HierarchyScheme } from '../../../shared/hierarchy.ts'
 import type { UserSummary } from '../../../shared/user.ts'
 import { useSession } from '../../lib/auth-client'
-import { getHierarchy } from '../hierarchy/api'
+import { listSchemes } from '../hierarchy/api'
 import { listUsers } from '../users/api'
 import { listLabels } from './api'
 
@@ -21,11 +21,11 @@ export function mergeLabels(current: string[], added: string[]): string[] {
 }
 
 /**
- * The issue types, people and labels that decorate the issue pages, plus the signed-in user.
+ * The hierarchy schemes (issue types), people and labels that decorate the issue pages, plus the signed-in user.
  * A failure of any of them doesn't block the page, so each has its own error.
  */
 export function useIssueLookups() {
-  const [hierarchy, setHierarchy] = useState<Hierarchy | null>(null)
+  const [schemes, setSchemes] = useState<HierarchyScheme[] | null>(null)
   const [hierarchyError, setHierarchyError] = useState<string | null>(null)
   const [users, setUsers] = useState<UserSummary[] | null>(null)
   const [usersError, setUsersError] = useState<string | null>(null)
@@ -34,10 +34,10 @@ export function useIssueLookups() {
 
   useEffect(() => {
     // The issue types, people and labels only decorate the page, so a failure doesn't block it.
-    void Promise.allSettled([getHierarchy(), listUsers(), listLabels()]).then(
+    void Promise.allSettled([listSchemes(), listUsers(), listLabels()]).then(
       ([hierarchyResult, usersResult, labelsResult]) => {
         if (hierarchyResult.status === 'fulfilled') {
-          setHierarchy(hierarchyResult.value)
+          setSchemes(hierarchyResult.value)
           setHierarchyError(null)
         } else {
           setHierarchyError(message(hierarchyResult.reason, 'Unknown error'))
@@ -63,5 +63,5 @@ export function useIssueLookups() {
     setLabels((current) => mergeLabels(current, names))
   }, [])
 
-  return { hierarchy, hierarchyError, users, usersError, labels, addLabels, currentUser }
+  return { schemes, hierarchyError, users, usersError, labels, addLabels, currentUser }
 }

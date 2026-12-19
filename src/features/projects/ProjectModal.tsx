@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import PageButton from '../../components/Buttons/PageButton'
 import FormField from '../../components/FormField/FormField'
 import Modal from '../../components/Modal/Modal'
-import type { IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import type { HierarchyScheme, IssueTypeIconName } from '../../../shared/hierarchy.ts'
 import {
   DEFAULT_PROJECT_COLOR,
   DEFAULT_PROJECT_ICON,
@@ -23,13 +23,17 @@ interface ProjectModalProps {
   /** Create a project, or edit an existing one. */
   mode: { kind: 'add' } | { kind: 'edit'; project: Project }
   onSaved: (project: Project) => void
+  /** The schemes to choose from when creating, or null when they couldn't be loaded. */
+  schemes: HierarchyScheme[] | null
+  /** True while the schemes are still loading. */
+  schemesLoading?: boolean
 }
 
 const FORM_ID = 'project-form'
-const FIELDS = ['name', 'key', 'description', 'icon', 'color']
+const FIELDS = ['name', 'key', 'description', 'icon', 'color', 'schemeId']
 
 /** Dialog to create or edit a project. Remount it (change its `key`) to reset the form. */
-export default function ProjectModal({ open, onClose, mode, onSaved }: ProjectModalProps) {
+export default function ProjectModal({ open, onClose, mode, onSaved, schemes, schemesLoading = false }: ProjectModalProps) {
   const original = mode.kind === 'edit' ? mode.project : null
   const nameRef = useRef<HTMLInputElement>(null)
   const submitting = useRef(false)
@@ -38,6 +42,9 @@ export default function ProjectModal({ open, onClose, mode, onSaved }: ProjectMo
   const [description, setDescription] = useState(original?.description ?? '')
   const [icon, setIcon] = useState<IssueTypeIconName>(original?.icon ?? DEFAULT_PROJECT_ICON)
   const [color, setColor] = useState(original?.color ?? DEFAULT_PROJECT_COLOR)
+  // Empty until the user picks one: then the default scheme is shown and sent.
+  const [pickedSchemeId, setPickedSchemeId] = useState('')
+  const schemeId = pickedSchemeId || (schemes?.find((scheme) => scheme.isDefault) ?? schemes?.[0])?.id || ''
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -77,6 +84,7 @@ export default function ProjectModal({ open, onClose, mode, onSaved }: ProjectMo
             key,
             icon,
             color,
+            ...(schemes && schemeId ? { schemeId } : {}),
             ...(trimmedDescription !== '' ? { description: trimmedDescription } : {}),
           }),
         )
@@ -156,6 +164,26 @@ export default function ProjectModal({ open, onClose, mode, onSaved }: ProjectMo
             maxLength={PROJECT_DESCRIPTION_MAX}
           />
         </FormField>
+        {adding && (
+          <FormField label="Hierarchy scheme" htmlFor="create-project-scheme" error={fieldErrors.schemeId}>
+            {schemes ? (
+              <select
+                id="create-project-scheme"
+                className="form-control"
+                value={schemeId}
+                onChange={(e) => setPickedSchemeId(e.target.value)}
+              >
+                {schemes.map((scheme) => (
+                  <option key={scheme.id} value={scheme.id}>{scheme.name}</option>
+                ))}
+              </select>
+            ) : schemesLoading ? (
+              <p className="project-form__hint" role="status">Loading hierarchies…</p>
+            ) : (
+              <p className="project-form__hint">Hierarchies couldn't be loaded. The default will be used.</p>
+            )}
+          </FormField>
+        )}
         <IconColorFields name="project" icon={icon} color={color} onIconChange={setIcon} onColorChange={setColor} />
         {(fieldErrors.icon || fieldErrors.color) && (
           <p className="project-form__error" role="alert">{fieldErrors.icon ?? fieldErrors.color}</p>

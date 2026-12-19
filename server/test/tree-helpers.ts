@@ -1,7 +1,7 @@
 // Small helpers for the hierarchy and tree tests (synthetic data only).
-import type { Hierarchy } from '../../shared/hierarchy.ts'
+import type { Hierarchy, HierarchyScheme } from '../../shared/hierarchy.ts'
 import type { Issue, NewIssue } from '../../shared/issue.ts'
-import { api, body, defaultProjectId } from './helpers.ts'
+import { api, body, defaultProjectId, defaultSchemeId } from './helpers.ts'
 
 export type ErrBody = {
   error: string
@@ -14,8 +14,17 @@ export const send = (method: string, payload?: unknown) => ({
   body: payload === undefined ? undefined : JSON.stringify(payload),
 })
 
-export async function getHierarchy(cookie: string): Promise<Hierarchy> {
-  return (await body<{ hierarchy: Hierarchy }>(await api('/api/hierarchy', { cookie }))).hierarchy
+/** One scheme's levels and types. Without a `schemeId` it reads the default scheme. */
+export async function getHierarchy(cookie: string, schemeId?: string): Promise<Hierarchy> {
+  const id = schemeId ?? (await defaultSchemeId())
+  return (await body<{ scheme: HierarchyScheme }>(await api(`/api/hierarchy-schemes/${id}`, { cookie }))).scheme
+}
+
+/** POST /api/hierarchy-schemes: creates a scheme (empty, or a copy with `copyFromId`). */
+export async function createScheme(cookie: string, payload: { name: string; copyFromId?: string }): Promise<HierarchyScheme> {
+  const res = await api('/api/hierarchy-schemes', { ...send('POST', payload), cookie })
+  if (res.status !== 201) throw new Error(`create scheme failed: ${res.status} ${await res.text()}`)
+  return (await body<{ scheme: HierarchyScheme }>(res)).scheme
 }
 
 /** Creates an issue. Without a `projectId` it goes into the default project (BRK). */
@@ -46,4 +55,9 @@ export function expectContiguous(h: Hierarchy): void {
       if (t.position !== j) throw new Error(`type ${t.name} position ${t.position} != ${j}`)
     })
   })
+}
+
+/** The URL prefix of the default scheme's level and type routes: /api/hierarchy-schemes/<id>. */
+export async function hierarchyPath(): Promise<string> {
+  return `/api/hierarchy-schemes/${await defaultSchemeId()}`
 }

@@ -1,12 +1,13 @@
 // Project rules: archived projects are read-only, keys are unique (current and retired),
 // numbers are handed out from the project's counter, and a subtree can move between projects.
 // Callers run these inside withHierarchyLock where the spec says so.
-import { and, asc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, ne, sql, type SQL } from 'drizzle-orm'
 import type { MoveToProjectBody } from '../../shared/issue.ts'
 import { issueKey } from '../../shared/issue.ts'
-import { issue, issueKeyAlias, issueProject, project, projectKeyAlias } from '../db/schema.ts'
+import { hierarchyLevel, issue, issueKeyAlias, issueProject, issueType, project, projectKeyAlias } from '../db/schema.ts'
 import type { Executor } from '../hierarchy/queries.ts'
 import { HierarchyRuleError, type Tx } from '../hierarchy/rules.ts'
+import { checkTypeMapping, loadScheme } from '../hierarchy/schemes.ts'
 import { firstSectionId } from './sections.ts'
 
 export const archivedMessage = (name: string) => `${name} is archived, so it can't be changed. Restore it first.`
@@ -89,6 +90,7 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
       projectId: issue.projectId,
       projectKey: project.key,
       projectName: project.name,
+      schemeId: project.schemeId,
       archivedAt: project.archivedAt,
     })
     .from(issue)
@@ -130,6 +132,37 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
   `)
   const ids = tree.rows.map((row) => row.id)
 
+  // Another scheme: every type in the subtree must be mapped. The root's own parent link is cut by
+  // the move, so it isn't checked.
+  let typeValues: SQL | null = null
+  if (target.schemeId !== current.schemeId) {
+    const targetScheme = await loadScheme(tx, target.schemeId)
+    if (!targetScheme) throw new Error('A project has no scheme')
+    const usage = await tx
+      .select({ typeId: issueType.id, name: issueType.name, count: sql<number>`count(*)::int` })
+      .from(issue)
+      .innerJoin(issueType, eq(issueType.id, issue.typeId))
+      .innerJoin(hierarchyLevel, eq(hierarchyLevel.id, issueType.levelId))
+      .where(inArray(issue.id, ids))
+      .groupBy(issueType.id, issueType.name, hierarchyLevel.position, issueType.position)
+      .orderBy(asc(hierarchyLevel.position), asc(issueType.position))
+    const subtree = sql.join(
+      ids.map((issueId) => sql`${issueId}::uuid`),
+      sql`, `,
+    )
+    const mapping = await checkTypeMapping(tx, {
+      usage,
+      childWhere: sql`c.id <> ${id}::uuid and c.id in (${subtree})`,
+      target: targetScheme,
+      typeMap: body.typeMap,
+      action: `Can't move ${key} to ${target.name}`,
+    })
+    typeValues = sql.join(
+      [...mapping].map(([oldId, newId]) => sql`(${oldId}::uuid, ${newId}::uuid)`),
+      sql`, `,
+    )
+  }
+
   // Lock in id order, like the bulk edit, so the two can't deadlock.
   await tx.select({ id: issue.id }).from(issue).where(inArray(issue.id, ids)).orderBy(asc(issue.id)).for('update')
 
@@ -167,6 +200,11 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     set project_id = ${target.id}::uuid,
         number = v.number,
         updated_at = now(),
+        type_id = ${
+          typeValues
+            ? sql`coalesce((select m.new_id from (values ${typeValues}) as m(old_id, new_id) where m.old_id = issue.type_id), issue.type_id)`
+            : sql`issue.type_id`
+        },
         parent_id = case when issue.id = ${id}::uuid then null else issue.parent_id end,
         section_id = case when issue.id = ${id}::uuid then ${sectionId}::uuid else issue.section_id end,
         rank = case when issue.id = ${id}::uuid and ${takenRank}::text is not null then ${takenRank}::text else issue.rank end

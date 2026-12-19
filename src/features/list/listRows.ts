@@ -73,7 +73,8 @@ export interface BuildListRowsInput {
   /** The open project: root rows are ordered by each issue's rank in this project. */
   projectId: string
   issues: Issue[]
-  hierarchy: Hierarchy | null
+  /** The hierarchies of every scheme the listed issues use (see listedSchemes), or null when they couldn't be loaded. */
+  hierarchies: readonly Hierarchy[] | null
   users: UserSummary[] | null
   rollups: Map<string, IssueRollup>
   query: ListQuery
@@ -187,15 +188,18 @@ export function compareSiblings(
 }
 
 export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; matchIds: Set<string>; filtered: boolean } {
-  const { projectId, issues, hierarchy, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder } = input
+  const { projectId, issues, hierarchies, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder } = input
   const filtered = isFiltered(query)
 
   const byId = new Map(issues.map((issue) => [issue.id, issue]))
   const ranks = new Map(issues.map((issue) => [issue.id, rankIn(issue, projectId)]))
-  const typeById = new Map<string, { type: IssueType; levelIndex: number }>()
-  hierarchy?.levels.forEach((level, levelIndex) => {
-    for (const type of level.types) typeById.set(type.id, { type, levelIndex })
-  })
+  // Type ids are unique across schemes, so one map covers them all. The level below is looked up in the type's own scheme.
+  const typeById = new Map<string, { type: IssueType; levelIndex: number; hierarchy: Hierarchy }>()
+  for (const hierarchy of hierarchies ?? []) {
+    hierarchy.levels.forEach((level, levelIndex) => {
+      for (const type of level.types) typeById.set(type.id, { type, levelIndex, hierarchy })
+    })
+  }
   const userById = new Map((users ?? []).map((u) => [u.id, u]))
 
   // 1. Matches.
@@ -225,7 +229,7 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
     const found = typeById.get(issue.typeId)
     const rollup = rollups.get(issue.id) ?? null
     const assignee = issue.assigneeId === null ? null : (userById.get(issue.assigneeId) ?? null)
-    const below = found && hierarchy ? hierarchy.levels[found.levelIndex + 1] : undefined
+    const below = found ? found.hierarchy.levels[found.levelIndex + 1] : undefined
     rowById.set(issue.id, {
       kind: 'issue',
       id: issue.id,
@@ -305,7 +309,7 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
       }
       stack.pop()
       const { row, kids } = frame
-      if (hierarchy && row.canHaveChildren && (kids.length > 0 || addingUnder.has(row.id))) {
+      if (hierarchies && row.canHaveChildren && (kids.length > 0 || addingUnder.has(row.id))) {
         rows.push({ kind: 'add', id: `add:${row.id}`, treeParentId: row.id, parentCode: row.code, expanded: false })
       }
     }

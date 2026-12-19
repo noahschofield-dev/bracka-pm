@@ -27,6 +27,8 @@ export interface Project {
   /** Upper-case key such as BRK. Issues show as <key>-<number>. */
   key: string
   description: string | null
+  /** The hierarchy scheme whose levels and types this project's issues use. */
+  schemeId: string
   icon: IssueTypeIconName
   color: string
   /** When the project was archived (it is read-only then), or null while it is active. */
@@ -45,6 +47,8 @@ export interface NewProject {
   description?: string
   icon?: IssueTypeIconName
   color?: string
+  /** The hierarchy scheme to use. Defaults to the default scheme. */
+  schemeId?: string
 }
 
 export interface ProjectUpdate {

@@ -1,0 +1,7 @@
+@use '../../styles/tokens' as *;
+
+.type-mapping {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+}

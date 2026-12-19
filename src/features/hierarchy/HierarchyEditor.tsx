@@ -8,12 +8,13 @@ import {
   StarIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
+import { Link } from 'react-router'
 import PageButton from '../../components/Buttons/PageButton'
 import Modal from '../../components/Modal/Modal'
 import PageHeader from '../../components/PageHeader/PageHeader'
 import type { Hierarchy, HierarchyConflicts, HierarchyLevel, IssueType } from '../../../shared/hierarchy.ts'
 import { ApiError } from '../../lib/api'
-import { deleteLevel, deleteType, getHierarchy, updateLevel, updateType } from './api'
+import { deleteLevel, deleteType, getScheme, updateLevel, updateType } from './api'
 import ConflictAlert from './ConflictAlert'
 import IssueTypeIcon from './IssueTypeIcon'
 import IssueTypeModal from './IssueTypeModal'
@@ -35,9 +36,10 @@ type Dragging = { kind: 'level' | 'type'; id: string }
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-/** The "Issue hierarchy" settings page: edit levels and issue types. */
-export default function HierarchyEditor() {
+/** The settings page of one hierarchy scheme: edit its levels and issue types. */
+export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
   const [hierarchy, setHierarchy] = useState<Hierarchy | null>(null)
+  const [meta, setMeta] = useState<{ name: string; projectCount: number } | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -58,13 +60,15 @@ export default function HierarchyEditor() {
     setLoading(true)
     setLoadError(null)
     try {
-      setHierarchy(await getHierarchy())
+      const scheme = await getScheme(schemeId)
+      setHierarchy(scheme)
+      setMeta({ name: scheme.name, projectCount: scheme.projectCount })
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Could not load the issue hierarchy')
+      setLoadError(err instanceof Error ? err.message : 'Could not load the hierarchy scheme')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [schemeId])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch
@@ -127,7 +131,7 @@ export default function HierarchyEditor() {
         fallback: `level-${focus === 'up' ? 'down' : 'up'}-${level.id}`,
       }
     }
-    announceLevel(await run(() => updateLevel(level.id, { position })), level.id)
+    announceLevel(await run(() => updateLevel(schemeId, level.id, { position })), level.id)
   }
 
   async function moveType(
@@ -141,17 +145,17 @@ export default function HierarchyEditor() {
         fallback: `type-${focus === 'up' ? 'down' : 'up'}-${type.id}`,
       }
     }
-    announceType(await run(() => updateType(type.id, changes)), type.id)
+    announceType(await run(() => updateType(schemeId, type.id, changes)), type.id)
   }
 
   async function makeDefault(type: IssueType) {
-    await run(() => updateType(type.id, { isDefault: true }))
+    await run(() => updateType(schemeId, type.id, { isDefault: true }))
   }
 
   async function confirmDelete() {
     if (!confirm) return
     setConfirmOpen(false)
-    await run(() => (confirm.kind === 'level' ? deleteLevel(confirm.id) : deleteType(confirm.id)))
+    await run(() => (confirm.kind === 'level' ? deleteLevel(schemeId, confirm.id) : deleteType(schemeId, confirm.id)))
   }
 
   function askDelete(next: Confirm) {
@@ -263,18 +267,24 @@ export default function HierarchyEditor() {
   return (
     <div className="hierarchy-editor" ref={rootRef}>
       <PageHeader
-        title="Issue hierarchy"
+        title={meta?.name ?? 'Hierarchy scheme'}
         actions={
-          <PageButton
-            title="Add level"
-            icon={<PlusIcon size={14} weight="bold" />}
-            disabled={busy || !hierarchy}
-            onClick={() => openAddLevel(levels.length)}
-          />
+          <>
+            <Link className="page-button page-button--tertiary" to="/settings/hierarchy-schemes">
+              <span className="page-button__text">All schemes</span>
+            </Link>
+            <PageButton
+              title="Add level"
+              icon={<PlusIcon size={14} weight="bold" />}
+              disabled={busy || !hierarchy}
+              onClick={() => openAddLevel(levels.length)}
+            />
+          </>
         }
       />
       <p className="hierarchy-editor__intro">
         Issues can have a parent on the level directly above. Top-level issues have no parent.
+        {meta && ` Used by ${plural(meta.projectCount, 'project')}. Changes here apply to all of them.`}
       </p>
 
       {conflict && (
@@ -449,6 +459,7 @@ export default function HierarchyEditor() {
 
       <LevelModal
         key={`level-${levelModal.key}`}
+        schemeId={schemeId}
         open={levelModal.open}
         mode={levelModal.mode}
         onClose={() => setLevelModal((current) => ({ ...current, open: false }))}
@@ -458,6 +469,7 @@ export default function HierarchyEditor() {
       {typeModal && hierarchy && (
         <IssueTypeModal
           key={`type-${typeModal.key}`}
+          schemeId={schemeId}
           open={typeModal.open}
           mode={typeModal.mode}
           hierarchy={hierarchy}

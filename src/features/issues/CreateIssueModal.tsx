@@ -7,7 +7,7 @@ import {
   findType,
   typesOnLevelAbove,
   typesOnLevelBelow,
-  type Hierarchy,
+  type HierarchyScheme,
 } from '../../../shared/hierarchy.ts'
 import {
   DEFAULT_PRIORITY,
@@ -22,6 +22,7 @@ import type { Project } from '../../../shared/project.ts'
 import type { UserSummary } from '../../../shared/user.ts'
 import { ApiError } from '../../lib/api'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
+import { schemeById } from '../hierarchy/schemes'
 import { createIssue, listIssues } from './api'
 import {
   DescriptionEditor,
@@ -40,7 +41,8 @@ interface CreateIssueModalProps {
   open: boolean
   onClose: () => void
   onCreated: (issue: Issue, opts: { keepOpen: boolean }) => void
-  hierarchy: Hierarchy | null
+  /** Every hierarchy scheme, or null when they couldn't be loaded. The dialog uses the scheme of the chosen project. */
+  schemes: HierarchyScheme[] | null
   /** Every project. Only the active ones can be chosen. */
   projects: Project[]
   /** The project being viewed: the default choice. */
@@ -95,7 +97,7 @@ export default function CreateIssueModal({
   open,
   onClose,
   onCreated,
-  hierarchy,
+  schemes,
   projects,
   project,
   issues,
@@ -105,9 +107,17 @@ export default function CreateIssueModal({
   parentId: presetParentId = null,
 }: CreateIssueModalProps) {
   const presetParent = presetParentId ? issues.find((i) => i.id === presetParentId) : undefined
+  /** The hierarchy of a project's scheme: what its issues' types and parents come from. */
+  const schemeOfProject = (projectId: string): HierarchyScheme | null =>
+    schemeById(schemes, (projects.find((p) => p.id === projectId) ?? (projectId === project.id ? project : undefined))?.schemeId)
+  // "Add child issue" uses the parent's home project (the project can't be changed then).
+  const initialHierarchy = schemeOfProject(presetParent?.projectId ?? project.id)
   const allowedTypeIds = useMemo(
-    () => (hierarchy && presetParent ? typesOnLevelBelow(hierarchy, presetParent.typeId).map((t) => t.id) : undefined),
-    [hierarchy, presetParent],
+    () =>
+      initialHierarchy && presetParent
+        ? typesOnLevelBelow(initialHierarchy, presetParent.typeId).map((t) => t.id)
+        : undefined,
+    [initialHierarchy, presetParent],
   )
 
   const [initial] = useState<FormValues>(() => {
@@ -115,7 +125,7 @@ export default function CreateIssueModal({
     return {
       // A child is always in its parent's project.
       projectId: presetParent?.projectId ?? project.id,
-      typeId: first ?? (hierarchy ? (defaultType(hierarchy)?.id ?? '') : ''),
+      typeId: first ?? (initialHierarchy ? (defaultType(initialHierarchy)?.id ?? '') : ''),
       title: '',
       description: '',
       parentId: presetParent?.id ?? null,
@@ -129,6 +139,7 @@ export default function CreateIssueModal({
     }
   })
   const [values, setValues] = useState<FormValues>(initial)
+  const hierarchy = schemeOfProject(values.projectId)
   const [editorKey, setEditorKey] = useState(0)
   const [createAnother, setCreateAnother] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -185,8 +196,19 @@ export default function CreateIssueModal({
 
   function onProjectChange(projectId: string) {
     if (projectId === values.projectId) return
-    // The old parent belongs to the old project.
-    setValues((current) => ({ ...current, projectId, parentId: null }))
+    // The old parent belongs to the old project. On another scheme the type is kept when a type with
+    // the same name exists there, and otherwise the scheme's default type is used.
+    setValues((current) => {
+      const before = schemeOfProject(current.projectId)
+      const after = schemeOfProject(projectId)
+      let typeId = current.typeId
+      if (after && before?.id !== after.id) {
+        const oldName = before ? findType(before, current.typeId)?.type.name.toLowerCase() : undefined
+        const sameName = after.levels.flatMap((l) => l.types).find((t) => t.name.toLowerCase() === oldName)
+        typeId = sameName?.id ?? defaultType(after)?.id ?? ''
+      }
+      return { ...current, projectId, parentId: null, typeId }
+    })
     const request = ++otherRequest.current
     if (projectId === project.id) {
       setOther(null)

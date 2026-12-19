@@ -1,5 +1,6 @@
 import { index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { user } from './auth-schema.ts'
+import { hierarchyScheme } from './hierarchy-schema.ts'
 
 // Every issue belongs to one project. The project key (BRK) and its own issue counter
 // (`next_number`) build the keys people see: BRK-12. Writes run under the hierarchy advisory
@@ -13,6 +14,10 @@ export const project = pgTable(
     // Upper case, see PROJECT_KEY_PATTERN in shared/project.ts.
     key: text('key').notNull(),
     description: text('description'),
+    // The hierarchy scheme whose levels and types the project's issues use.
+    schemeId: uuid('scheme_id')
+      .notNull()
+      .references(() => hierarchyScheme.id, { onDelete: 'restrict' }),
     // One of ISSUE_TYPE_ICONS in shared/hierarchy.ts.
     icon: text('icon').notNull(),
     // Lowercase #rrggbb.
@@ -27,7 +32,10 @@ export const project = pgTable(
     // Routes set updatedAt explicitly.
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [uniqueIndex('project_key_unique_idx').on(table.key)],
+  (table) => [
+    uniqueIndex('project_key_unique_idx').on(table.key),
+    index('project_scheme_id_idx').on(table.schemeId),
+  ],
 )
 
 // Retired project keys. They keep resolving to their project, and no other project can take them.

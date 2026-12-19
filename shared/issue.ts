@@ -1,5 +1,6 @@
 // Types and constants shared by the API (server/) and the frontend (src/).
 // Keep this file free of runtime dependencies so both sides can import it.
+import type { TypeMap } from './hierarchy.ts'
 import type { DescriptionFormat } from './richText.ts'
 
 export const ISSUE_STATUSES = ['todo', 'in_progress', 'done'] as const
@@ -146,6 +147,8 @@ export interface BulkIssueUpdate {
 export interface MoveToProjectBody {
   projectId: string
   detach?: boolean
+  /** Needed when the target project uses another hierarchy scheme: each type being moved -> a type there. */
+  typeMap?: TypeMap
 }
 
 /** `movedIds` lists the moved issue and all its descendants, root first. */
