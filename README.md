@@ -709,11 +709,16 @@ starting point and left in place. If storage is unavailable they just aren't rem
   when outer state changes, so the cells read shared state (selection, what's being edited, saves in
   flight, quick add) from a small external store (`listStore.ts`, `useSyncExternalStore`) that the
   templates capture once.
+- Every column template must be **the same function on every render** (`buildTemplates`, once per store),
+  including the select and actions columns and the select header. When a template changes, the Syncfusion
+  wrapper removes the cells of every column and doesn't put them back, so an inline
+  `template={(row) => …}` blanks the list on the next re-render.
 - Cell editors listen for keys with **native** listeners (`cells/CellEditor.tsx`). React handles events at
   the root, after the grid's own native listeners, so a React `onKeyDown` couldn't keep Enter, Escape
   or the arrows from reaching the grid; a native listener on the editor stops them first.
 - Web tests can't run the TreeGrid in jsdom, so they replace `ListTree` with `src/test/fakeListTree.tsx`
   (a plain table using the real cells). The real grid is checked by hand in a browser.
+  `ListTree.test.tsx` replaces only the TreeGrid, to check that the templates never change.
 
 **Gotchas**
 - Row virtualization needs every row to be the same height, and Syncfusion's built-in checkbox
@@ -1095,6 +1100,8 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Fix: blank cells in the List view.** Cells could disappear after an inline edit, a window resize or the first load, until the page was reloaded. The select and actions columns created their templates on every render, which made the Syncfusion wrapper clear the whole table. All templates are now created once. No new dependencies and no migration.
+- **Create dialog layout.** The create-issue dialog is wider and has two columns: project, type, summary and description on the left, the other fields on the right. They stack on narrow screens.
 - **Our own pickers.** The Syncfusion dropdowns, label input and date picker are replaced by our own `Select`, `Combobox`, `TagInput` and `DatePicker` (with `Popover`), styled with the tokens, everywhere they were used: the create dialog, the details panel, the list filters and cells, bulk edit, and the move, convert and delete-section dialogs. Syncfusion is now only used for the board, the list and the rich text editor. Removed the dependencies `@syncfusion/ej2-react-dropdowns` and `@syncfusion/ej2-react-calendars`; no new ones and no migration. Run `npm install`.
 - **Flexible hierarchy (phase 3): fast trees and conversions.** Every issue now stores its `depth` and `path` (ancestor ids), so roll-ups, ancestors and subtrees no longer walk the tree. Migrations `0016` to `0018` add and fill them; nothing else changes. Added `GET /api/issues/:id/subtree?depth=` and `POST /api/issues/:id/promote`, and `POST /api/issues/:id/move` accepts `typeId`. The list's Actions menu has Make subtask of… (it replaces Move to…), Promote and Change type…, and the board's details panel has the first two. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Flexible hierarchy (phase 2): flexible and free modes.** A hierarchy scheme now has a mode, set under "Nesting rules" on its settings page: strict (the parent is exactly one level up, as before), flexible (any level above) or free (any item under any other). Free schemes can have a max depth (1 to 50 levels of items) and depth labels, shown on board cards and in the details panel as "Review · Task". Loosening is always allowed; tightening is refused with the list of items in the way. `POST` and `PATCH /api/hierarchy-schemes` accept the new settings. Existing schemes stay strict. No migration and no new dependencies. Restart the API.
