@@ -1,0 +1,165 @@
+// The colour palettes people can pick on the Preferences page. Each one sets the CSS variables that
+// the colour tokens in _tokens.scss point at. Only global.scss loads this file.
+//
+// To add a palette: add a map here and an entry in src/features/preferences/palettes.ts (same id).
+// `data-palette` is set on <html> by applyPalette(); the previews on the Preferences page set it on themselves.
+@use 'sass:color';
+@use 'sass:map';
+
+// Shared by every light palette.
+$light: (
+  'bg': #ffffff,
+  'on-primary': #ffffff,
+  'ok': #15803d,
+  'ok-tint': #f0fdf4,
+  'info': #0369a1,
+  'info-tint': #f0f9ff,
+  'warning': #b45309,
+  'warning-tint': #fffbeb,
+  'error': #b91c1c,
+  'error-hover': #991b1b,
+  'error-tint': #fef2f2,
+  'on-error': #ffffff,
+  'priority-highest': #b91c1c,
+  'priority-high': #ea580c,
+  'priority-medium': #d97706,
+  'priority-low': #2563eb,
+  'priority-lowest': #0284c7,
+);
+
+// Shared by every dark palette. Accents are light here, so text on top of them is dark.
+$dark: (
+  'on-primary': #0f172a,
+  'ok': #4ade80,
+  'ok-tint': #12301f,
+  'info': #7dd3fc,
+  'info-tint': #0c2f45,
+  'warning': #fbbf24,
+  'warning-tint': #3a2a0b,
+  'error': #fca5a5,
+  'error-hover': #fecaca,
+  'error-tint': #451a1f,
+  'on-error': #450a0a,
+  'priority-highest': #f87171,
+  'priority-high': #fb923c,
+  'priority-medium': #fbbf24,
+  'priority-low': #60a5fa,
+  'priority-lowest': #38bdf8,
+);
+
+$indigo: map.merge($light, (
+  'gray-50': #fafafa,
+  'gray-100': #f4f7fa,
+  'gray-200': #e2e8f0,
+  'gray-300': #cbd5e1,
+  'ink': #0f172a,
+  'text-muted': #5f5f5f,
+  'primary': #4f46e5,
+  'primary-hover': #4338ca,
+  'primary-tint': #eef2ff,
+));
+
+$forest: map.merge($light, (
+  'gray-50': #f8fbf9,
+  'gray-100': #eff5f1,
+  'gray-200': #dae6de,
+  'gray-300': #bccfc3,
+  'ink': #10241a,
+  'text-muted': #51645a,
+  'primary': #04704f,
+  'primary-hover': #065f46,
+  'primary-tint': #e3f7ee,
+));
+
+$terracotta: map.merge($light, (
+  'gray-50': #fdfaf7,
+  'gray-100': #f9f3ed,
+  'gray-200': #ecdfd3,
+  'gray-300': #d9c5b4,
+  'ink': #2b1a12,
+  'text-muted': #6d574b,
+  'primary': #ae380d,
+  'primary-hover': #95300c,
+  'primary-tint': #fdeee4,
+));
+
+$midnight: map.merge($dark, (
+  'bg': #172033,
+  'gray-50': #1c2740,
+  'gray-100': #0f172a,
+  'gray-200': #2b3852,
+  'gray-300': #475775,
+  'ink': #e5eaf3,
+  'text-muted': #a3b3cb,
+  'primary': #a5b4fc,
+  'primary-hover': #c7d2fe,
+  'primary-tint': #2a3160,
+));
+
+$carbon: map.merge($dark, (
+  'bg': #1c1c1c,
+  'gray-50': #242424,
+  'gray-100': #121212,
+  'gray-200': #333333,
+  'gray-300': #555555,
+  'ink': #ededed,
+  'text-muted': #adadad,
+  'primary': #2dd4bf,
+  'primary-hover': #5eead4,
+  'primary-tint': #123b36,
+));
+
+@mixin variables($palette, $scheme) {
+  color-scheme: $scheme; // native controls and scrollbars
+
+  @each $name, $value in $palette {
+    --color-#{$name}: #{$value};
+  }
+}
+
+// Syncfusion's theme wants its colours as "r, g, b". Its own dark colours come from the
+// `e-dark-mode` class on <html>; these make the parts we don't restyle follow the palette.
+@mixin syncfusion($palette) {
+  $map: (
+    'primary': 'primary',
+    'on-primary': 'on-primary',
+    'primary-container': 'primary-tint',
+    'on-primary-container': 'ink',
+    'secondary-container': 'primary-tint',
+    'on-secondary-container': 'ink',
+    'surface': 'bg',
+    'on-surface': 'ink',
+    'on-surface-variant': 'text-muted',
+    'outline-variant': 'gray-200',
+  );
+
+  @each $theirs, $ours in $map {
+    $c: map.get($palette, $ours);
+    --color-sf-#{$theirs}: #{color.channel($c, 'red', $space: rgb)}, #{color.channel($c, 'green', $space: rgb)}, #{color.channel($c, 'blue', $space: rgb)};
+  }
+}
+
+// The default palette keeps Syncfusion's own colours.
+:root,
+[data-palette='indigo'] {
+  @include variables($indigo, light);
+}
+
+@each $id, $palette in ('forest': $forest, 'terracotta': $terracotta) {
+  [data-palette='#{$id}'] {
+    @include variables($palette, light);
+  }
+}
+
+@each $id, $palette in ('midnight': $midnight, 'carbon': $carbon) {
+  [data-palette='#{$id}'] {
+    @include variables($palette, dark);
+  }
+}
+
+// `:root` here outranks Syncfusion's `:root` and `.e-dark-mode` rules, whichever stylesheet loads last.
+@each $id, $palette in ('forest': $forest, 'terracotta': $terracotta, 'midnight': $midnight, 'carbon': $carbon) {
+  :root[data-palette='#{$id}'] {
+    @include syncfusion($palette);
+  }
+}

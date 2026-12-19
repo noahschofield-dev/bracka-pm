@@ -136,11 +136,12 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal
     ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, ChangeSchemeModal, SectionModal and DeleteSectionModal (the Sections page dialogs), placement.ts (an issue's rank and section in one project), projectPrefs (last-used project), useNavProject
     ├── features/users/       api.ts (GET /api/users)
+    ├── features/preferences/ palettes.ts (the list of colour palettes; read, save and apply the chosen one)
     ├── features/workflows/   Workflows: api.ts, workflows.ts (look up statuses and columns), WorkflowEditor (one workflow), WorkflowModal, StatusModal, TransitionsModal (the transitions matrix), DeleteStatusModal, StatusMappingFields (choose a status in the new workflow, used when switching or moving), StatusBadge
     ├── features/hierarchy/   Hierarchy schemes: HierarchyEditor (one scheme), SchemeModal, LevelModal, IssueTypeModal, TypeMappingFields (choose a type in the new scheme, used when switching or moving), schemes.ts (find an issue's or project's scheme), IconColorFields (icon and color pickers, also used by ProjectModal), ConflictAlert, IssueTypeIcon
     ├── components/
     │   ├── Layout/           Signed-in frame: Header + SideNav + routed page
-    │   ├── Header/           Top bar: menu toggle, BRACKA wordmark, user menu (sign out)
+    │   ├── Header/           Top bar: menu toggle, BRACKA wordmark, user menu (preferences, sign out)
     │   ├── SideNav/          Left navigation with the project switcher (items in SideNavData.tsx)
     │   ├── PageHeader/       Page title row with optional action buttons
     │   ├── Buttons/          PageButton (primary / secondary / tertiary / danger)
@@ -152,9 +153,9 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── Popover/          The floating box the pickers open (placed under or above the control, on <body>)
     │   ├── UserAvatar/       Circle with a user's initials
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides, card template and SwimlaneHeader (the lane name template)
-    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, HierarchySchemesPage, IssueHierarchyPage (one scheme's editor), WorkflowsPage, WorkflowPage (one workflow's editor)
+    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, HierarchySchemesPage, IssueHierarchyPage (one scheme's editor), WorkflowsPage, WorkflowPage (one workflow's editor), PreferencesPage (colour palette)
     ├── test/setup.ts         Testing Library setup for frontend tests
-    └── styles/               _tokens.scss (variables), global.scss (base styles)
+    └── styles/               _tokens.scss (variables), _palettes.scss (the colours of each palette), global.scss (base styles)
 ```
 
 ## Environment variables
@@ -240,7 +241,7 @@ tokens in `_tokens.scss`. Each has a plain `.scss` file next to it using BEM-sty
   `<Route>` inside the `<Route element={<Layout />}>` block in `src/App.tsx`, and add a
   nav entry in `components/SideNav/SideNavData.tsx`. The side nav collapses with the
   header's menu button.
-- **Header**: shows the BRACKA wordmark and a user menu (initials button, email, Sign out).
+- **Header**: shows the BRACKA wordmark and a user menu (initials button, email, Preferences, Sign out).
   Change the name/icon in `Header.tsx` and the `<title>` in `index.html`.
 - **PageHeader**: `<PageHeader title="Projects" actions={<PageButton ... />} />`. Every page
   should start with one.
@@ -1094,6 +1095,22 @@ Tokens cover the neutral palette, primary color, status colors, spacing, radii, 
 the app layout sizes (`$header-height`, `$sidenav-width`, `$layout-gutter`). Use these
 instead of hard-coded values.
 
+### Colour palettes
+
+People pick a palette at `/settings/preferences` (user menu > Preferences): Indigo (the default), Forest and
+Terracotta are light, Midnight and Carbon are dark. The choice applies straight away and is kept in `localStorage`
+(`bracka.palette`), so it belongs to the browser, not the account: it doesn't follow someone to another device, and
+people sharing a browser share it.
+
+- The colour tokens are CSS variables (`$color-primary` is `var(--color-primary)`), and `src/styles/_palettes.scss`
+  gives them their values for each palette. Sass colour functions can't be used on them.
+- `applyPalette()` sets `data-palette` on `<html>`, plus the class `e-dark-mode` (Syncfusion's dark mode) for dark
+  palettes. `main.tsx` calls it before the first render.
+- For text on a `$color-primary` or `$color-error` background use `$color-on-primary` or `$color-on-error`, not white:
+  those backgrounds are light in the dark palettes.
+- To add a palette, add its colours to `_palettes.scss` (the map, and its id in the `@each` lists) and an entry with
+  the same id to `PALETTES` in `src/features/preferences/palettes.ts`. Keep text contrast at 4.5:1 or more.
+
 Fonts (Poppins for text, Inter for navigation, Zen Dots for the wordmark) are loaded from
 Google Fonts by the `<link>` tags in `index.html`.
 
@@ -1244,6 +1261,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Preferences page with colour palettes.** Added `/settings/preferences`, opened from the user menu, with five palettes: Indigo (the default, as before), Forest, Terracotta, and the dark Midnight and Carbon. The choice is remembered per browser. The colour tokens are now CSS variables, with their values in `src/styles/_palettes.scss`. No new dependencies and no migration.
 - **Transitions: review fixes.** The Transitions dialog's hint for the rule being off no longer says the ticked boxes are kept (only the saved list is, and box changes are dropped on save). The README now covers the empty saved list, the status cell and the new `400` on `PATCH` and bulk edit.
 - **Statuses and workflows (phase 2): transitions.** A workflow can now limit which status an item may move to from each status (table `workflow_transition`, `workflow.enforce_transitions`), edited under Transitions on the workflow's settings page. It's off by default, so nothing changes until you turn it on. When it's on, the server refuses other moves on `PATCH` and bulk edit, the board marks refused columns while dragging, and the status pickers list only allowed statuses. Added `PUT /api/workflows/:id/transitions`. Migration `0022` only adds. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Statuses and workflows (phase 1): custom statuses.** Statuses now belong to a workflow (tables `workflow`, `workflow_status`), and each project uses one (`project.workflow_id`). Workflows are managed at `/settings/workflows`, and a project's workflow is chosen when it's created or changed from the Projects page, mapping the statuses in use. Every status has a category (To do, In progress, Done) that drives progress and overdue, and items get a completed date (`issue.completed_at`). In the API, `statusId` replaces `status` on issues. Migrations `0019` to `0021` turn the three old statuses into the workflow "Default"; the old `issue.status` column is kept but no longer updated. No new dependencies. Run `npm run db:migrate`, then restart the API.

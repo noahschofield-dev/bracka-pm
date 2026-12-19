@@ -1,0 +1,116 @@
+@use '../styles/tokens' as *;
+
+.preferences-page {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+
+  &__palettes {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    legend {
+      padding: 0;
+      font-weight: 600;
+    }
+  }
+
+  &__hint {
+    margin: $space-1 0 $space-4;
+    color: $color-text-muted;
+    font-size: 0.8125rem;
+  }
+
+  &__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: $space-4;
+  }
+}
+
+.palette-option {
+  display: flex;
+  flex-direction: column;
+  gap: $space-2;
+  padding: $space-3;
+  border: 1px solid $color-border;
+  border-radius: $radius-md;
+  cursor: pointer;
+
+  &:hover {
+    border-color: $color-gray-300;
+  }
+
+  &:has(input:checked) {
+    border-color: $color-primary;
+    box-shadow: 0 0 0 1px $color-primary;
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid $color-primary;
+    outline-offset: 3px;
+  }
+
+  // A tiny app: the surface, and a card on it.
+  &__preview {
+    padding: $space-3;
+    border: 1px solid $color-border;
+    border-radius: $radius-sm;
+    background: $color-surface;
+    color: $color-text;
+  }
+
+  &__card {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    padding: $space-3;
+    border: 1px solid $color-border;
+    border-radius: $radius-sm;
+    background: $color-bg;
+  }
+
+  &__title {
+    font-weight: 600;
+  }
+
+  &__line {
+    flex: 1;
+    height: 6px;
+    border-radius: $radius-sm;
+    background: $color-gray-300;
+  }
+
+  &__accent {
+    width: 2rem;
+    height: 1rem;
+    border-radius: $radius-sm;
+    background: $color-primary;
+  }
+
+  &__name {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    font-weight: 500;
+
+    input {
+      margin: 0;
+      accent-color: $color-primary;
+    }
+  }
+
+  &__badge {
+    padding: 0 $space-2;
+    border-radius: $radius-sm;
+    background: $color-gray-200;
+    font-size: 0.6875rem;
+  }
+
+  &__description {
+    color: $color-text-muted;
+    font-size: 0.75rem;
+  }
+}

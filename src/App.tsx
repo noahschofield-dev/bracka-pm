@@ -9,6 +9,7 @@ import HierarchySchemesPage from './pages/HierarchySchemesPage'
 import IssueHierarchyPage from './pages/IssueHierarchyPage'
 import ListPage from './pages/ListPage'
 import LoginPage from './pages/LoginPage'
+import PreferencesPage from './pages/PreferencesPage'
 import ProjectsPage from './pages/ProjectsPage'
 import RegisterPage from './pages/RegisterPage'
 import SectionsPage from './pages/SectionsPage'
@@ -37,6 +38,7 @@ export default function App() {
             {/* The old URLs go to the last-used project. */}
             <Route path="/boards" element={<LegacyProjectRedirect page="board" />} />
             <Route path="/list" element={<LegacyProjectRedirect page="list" />} />
+            <Route path="/settings/preferences" element={<PreferencesPage />} />
             <Route path="/settings/hierarchy-schemes" element={<HierarchySchemesPage />} />
             <Route path="/settings/hierarchy-schemes/:schemeId" element={<IssueHierarchyPage />} />
             <Route path="/settings/workflows" element={<WorkflowsPage />} />

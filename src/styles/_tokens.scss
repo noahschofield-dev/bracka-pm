@@ -1,37 +1,42 @@
 // Design tokens. Import into any SCSS file with: @use '../styles/tokens' as *;
 // (adjust the relative path). Keep values here, not scattered in components.
 
+// Colours are CSS variables, so the palette can change while the app runs. Their values are in
+// _palettes.scss. Sass colour functions (color.adjust, rgba($token, …)) therefore can't be used on them.
+
 // Neutral palette
-$color-gray-50: #fafafa;
-$color-gray-100: #f4f7fa;
-$color-gray-200: #e2e8f0;
-$color-gray-300: #cbd5e1;
-$color-ink: #0f172a;
+$color-gray-50: var(--color-gray-50);
+$color-gray-100: var(--color-gray-100);
+$color-gray-200: var(--color-gray-200);
+$color-gray-300: var(--color-gray-300);
+$color-ink: var(--color-ink);
 
 // Base
 $color-text: $color-ink;
-$color-text-muted: #5f5f5f;
-$color-bg: #ffffff;
+$color-text-muted: var(--color-text-muted);
+$color-bg: var(--color-bg);
 $color-bg-page: $color-gray-50;
 $color-surface: $color-gray-100; // header, sidebar, page background
 $color-hover: $color-gray-200;
 $color-border: $color-gray-200;
 
 // Accent
-$color-primary: #4f46e5;
-$color-primary-hover: #4338ca;
-$color-primary-tint: #eef2ff;
+$color-primary: var(--color-primary);
+$color-primary-hover: var(--color-primary-hover);
+$color-primary-tint: var(--color-primary-tint);
+$color-on-primary: var(--color-on-primary); // text on a primary background
 
 // Status
-$color-ok: #15803d;
-$color-ok-tint: #f0fdf4;
-$color-info: #0369a1;
-$color-info-tint: #f0f9ff;
-$color-warning: #b45309;
-$color-warning-tint: #fffbeb;
-$color-error: #b91c1c;
-$color-error-hover: #991b1b;
-$color-error-tint: #fef2f2;
+$color-ok: var(--color-ok);
+$color-ok-tint: var(--color-ok-tint);
+$color-info: var(--color-info);
+$color-info-tint: var(--color-info-tint);
+$color-warning: var(--color-warning);
+$color-warning-tint: var(--color-warning-tint);
+$color-error: var(--color-error);
+$color-error-hover: var(--color-error-hover);
+$color-error-tint: var(--color-error-tint);
+$color-on-error: var(--color-on-error); // text on an error background
 
 // Spacing
 $space-1: 0.25rem;
@@ -58,11 +63,11 @@ $sidenav-width: 200px;
 $layout-gutter: 16px;
 
 // Issue priority colors
-$color-priority-highest: #b91c1c;
-$color-priority-high: #ea580c;
-$color-priority-medium: #d97706;
-$color-priority-low: #2563eb;
-$color-priority-lowest: #0284c7;
+$color-priority-highest: var(--color-priority-highest);
+$color-priority-high: var(--color-priority-high);
+$color-priority-medium: var(--color-priority-medium);
+$color-priority-low: var(--color-priority-low);
+$color-priority-lowest: var(--color-priority-lowest);
 
 // User avatar (initials)
 $avatar-bg: $color-primary-tint;

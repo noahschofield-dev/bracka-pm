@@ -30,7 +30,7 @@
 
   &--primary {
     background: $color-primary;
-    color: #fff;
+    color: $color-on-primary;
 
     &:hover:not(:disabled) {
       background: $color-primary-hover;
@@ -57,7 +57,7 @@
 
   &--danger {
     background: $color-error;
-    color: #fff;
+    color: $color-on-error;
 
     &:hover:not(:disabled) {
       background: $color-error-hover;

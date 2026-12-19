@@ -76,7 +76,7 @@
 
 .create-issue-form__side {
   padding-left: 24px;
-  border-left: 1px solid var(--border-color, #dfe1e6);
+  border-left: 1px solid $color-border;
 }
 
 // Project + Type sit side by side at the top of the main column.

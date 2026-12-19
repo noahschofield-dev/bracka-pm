@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { BracketsSquareIcon, ListIcon, SignOutIcon } from '@phosphor-icons/react'
+import { BracketsSquareIcon, ListIcon, PaletteIcon, SignOutIcon } from '@phosphor-icons/react'
 import { signOut, useSession } from '../../lib/auth-client'
 import './Header.scss'
 
@@ -35,6 +35,11 @@ export default function Header({ onMenuClick }: HeaderProps) {
       document.removeEventListener('keydown', onKeyDown)
     }
   }, [menuOpen])
+
+  function onPreferences() {
+    setMenuOpen(false)
+    navigate('/settings/preferences')
+  }
 
   async function onSignOut() {
     setMenuOpen(false)
@@ -72,6 +77,10 @@ export default function Header({ onMenuClick }: HeaderProps) {
           {menuOpen && (
             <div className="header-profile__menu" role="menu">
               <p className="header-profile__email">{session?.user.email}</p>
+              <button className="header-profile__item" type="button" role="menuitem" onClick={onPreferences}>
+                <PaletteIcon size={16} />
+                Preferences
+              </button>
               <button className="header-profile__item" type="button" role="menuitem" onClick={onSignOut}>
                 <SignOutIcon size={16} />
                 Sign out
