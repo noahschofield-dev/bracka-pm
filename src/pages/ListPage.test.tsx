@@ -371,7 +371,7 @@ describe('ListPage: moves', () => {
     expect(screen.getByRole('menuitem', { name: 'Move up' })).toHaveAttribute('aria-disabled', 'true')
   })
 
-  it('E48: while sorted, drops do nothing, Move up/down are disabled with the hint, and Move to… works', async () => {
+  it('E48: while sorted, drops do nothing, Move up/down are disabled with the hint, and Make subtask of… works', async () => {
     await renderPage('/list?sort=key', ALL, ['e1'])
     expect(fakeTree.props().sortActive).toBe(true)
     act(() => fakeTree.drop('s1', 'e2', 'child'))
@@ -380,8 +380,8 @@ describe('ListPage: moves', () => {
     await userEvent.click(within(row('s2')).getByRole('button', { name: 'Actions for BRK-4' }))
     expect(screen.getByRole('menuitem', { name: 'Move up' })).toHaveAttribute('title', 'Clear the sort to reorder')
     expect(screen.getByRole('menuitem', { name: 'Move down' })).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to…' }))
-    expect(screen.getByRole('dialog', { name: 'Move BRK-4' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Make subtask of…' }))
+    expect(screen.getByRole('dialog', { name: 'Make BRK-4 a subtask' })).toBeInTheDocument()
   })
 
   it('E45: Move up from the menu sends { beforeId: previous } and announces', async () => {
@@ -403,11 +403,11 @@ describe('ListPage: moves', () => {
     await waitFor(() => expect(status()).toContain('Moved BRK-3 down.'))
   })
 
-  it('E49: Move to… lists Epic parents, moves, closes, expands the parent, announces and focuses the Actions button', async () => {
+  it('E49: Make subtask of… lists parents, moves, closes, expands the parent, announces and focuses the Actions button', async () => {
     await renderPage('/list', ALL, ['e1'])
     await userEvent.click(within(row('s1')).getByRole('button', { name: 'Actions for BRK-3' }))
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to…' }))
-    const dialog = screen.getByRole('dialog', { name: 'Move BRK-3' })
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Make subtask of…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Make BRK-3 a subtask' })
     const parent = within(dialog).getByLabelText('Parent') as HTMLSelectElement
     expect(Array.from(parent.options).map((o) => o.textContent).sort()).toEqual(['BRK-1 Epic one', 'BRK-2 Epic two', 'None'])
     expect(within(dialog).getByRole('button', { name: 'Move' })).toBeDisabled()
@@ -424,8 +424,8 @@ describe('ListPage: moves', () => {
   it('E49: choosing None sends parentId null and announces the top level', async () => {
     await renderPage('/list', ALL, ['e1'])
     await userEvent.click(within(row('s1')).getByRole('button', { name: 'Actions for BRK-3' }))
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to…' }))
-    const dialog = screen.getByRole('dialog', { name: 'Move BRK-3' })
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Make subtask of…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Make BRK-3 a subtask' })
     vi.mocked(api.moveIssue).mockResolvedValue(moved(s1, { parentId: null, rank: 'a9' }))
     await userEvent.selectOptions(within(dialog).getByLabelText('Parent'), 'None')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }))
@@ -436,8 +436,8 @@ describe('ListPage: moves', () => {
   it('E49: a server error shows under Parent and the dialog stays open, with no page alert', async () => {
     await renderPage('/list', ALL, ['e1'])
     await userEvent.click(within(row('s1')).getByRole('button', { name: 'Actions for BRK-3' }))
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to…' }))
-    const dialog = screen.getByRole('dialog', { name: 'Move BRK-3' })
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Make subtask of…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Make BRK-3 a subtask' })
     vi.mocked(api.moveIssue).mockRejectedValue(new ApiError('Cannot go there', 400))
     await userEvent.selectOptions(within(dialog).getByLabelText('Parent'), 'BRK-2 Epic two')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }))

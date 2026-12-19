@@ -39,7 +39,7 @@ export async function switchProjectScheme(
   const mapping = await checkTypeMapping(tx, {
     usage,
     childWhere: sql`c.project_id = ${projectId}::uuid`,
-    rootWhere: sql`r.project_id = ${projectId}::uuid and r.parent_id is null`,
+    depthScope: { within: sql`i.project_id = ${projectId}::uuid`, rootDepth: 0 },
     target,
     typeMap: input.typeMap,
     action: `Can't switch ${current.name} to "${target.name}"`,

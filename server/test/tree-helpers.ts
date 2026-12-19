@@ -1,6 +1,8 @@
 // Small helpers for the hierarchy and tree tests (synthetic data only).
 import type { Hierarchy, HierarchyMode, HierarchyScheme } from '../../shared/hierarchy.ts'
 import type { Issue, NewIssue } from '../../shared/issue.ts'
+import { sql } from 'drizzle-orm'
+import { db } from '../db/index.ts'
 import { api, body, defaultProjectId, defaultSchemeId } from './helpers.ts'
 
 export type ErrBody = {
@@ -55,6 +57,47 @@ export function expectContiguous(h: Hierarchy): void {
       if (t.position !== j) throw new Error(`type ${t.name} position ${t.position} != ${j}`)
     })
   })
+}
+
+/**
+ * Fills `path` and `depth` from `parentId` for issue rows inserted straight into the database (the
+ * API does it for real requests). Parents may appear anywhere in `rows`, but must all be in it.
+ */
+export function withTreePaths<T extends { id?: string; parentId?: string | null }>(
+  rows: T[],
+): (T & { path: string[]; depth: number })[] {
+  const byId = new Map(rows.flatMap((row) => (row.id ? [[row.id, row] as const] : [])))
+  const pathOf = (row: T): string[] => {
+    if (!row.parentId) return []
+    const parent = byId.get(row.parentId)
+    if (!parent) throw new Error(`withTreePaths: parent ${row.parentId} is not in the rows`)
+    return [...pathOf(parent), row.parentId]
+  }
+  return rows.map((row) => {
+    const path = pathOf(row)
+    return { ...row, path, depth: path.length }
+  })
+}
+
+/**
+ * Fails when any issue's `path` or `depth` differs from a recursive walk of `parent_id` (I19).
+ * Meant for `afterEach`. It walks the tree with a recursive query, as the reference.
+ */
+export async function expectTreeConsistent(): Promise<void> {
+  const result = await db.execute<{ id: string; depth: number; path: string[]; want_depth: number; want_path: string[] }>(sql`
+    with recursive walk(id, depth, path) as (
+      select id, 0, array[]::uuid[] from issue where parent_id is null
+      union all
+      select c.id, w.depth + 1, w.path || w.id from walk w join issue c on c.parent_id = w.id
+    )
+    select i.id, i.depth, i.path::text[] as path, coalesce(w.depth, -1) as want_depth, coalesce(w.path::text[], array[]::text[]) as want_path
+    from issue i left join walk w on w.id = i.id
+    where w.id is null or i.depth <> w.depth or i.path <> w.path
+    limit 5
+  `)
+  if (result.rows.length > 0) {
+    throw new Error(`issue path/depth don't match parent_id: ${JSON.stringify(result.rows)}`)
+  }
 }
 
 /** The URL prefix of the default scheme's level and type routes: /api/hierarchy-schemes/<id>. */

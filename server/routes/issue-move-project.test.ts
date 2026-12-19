@@ -1,10 +1,11 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import type { Issue, MoveToProjectResult } from '../../shared/issue.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { archiveProject, createProject, issueByKey, patchProject } from '../test/project-helpers.ts'
-import { createIssue, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
+afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000'

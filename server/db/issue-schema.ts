@@ -42,6 +42,11 @@ export const issue = pgTable(
     typeId: uuid('type_id').notNull().references(() => issueType.id, { onDelete: 'restrict' }),
     // The parent fits the scheme's mode (one level up when strict). Null for top-level or unparented issues.
     parentId: uuid('parent_id').references((): AnyPgColumn => issue.id, { onDelete: 'restrict' }),
+    // Number of ancestors (0 = no parent) and their ids, root first, without the issue itself (I19).
+    // The defaults are right only for an issue without a parent: any write that gives an issue a
+    // parent must also write its path and depth.
+    depth: integer('depth').notNull().default(0),
+    path: uuid('path').array().notNull().default(sql`'{}'::uuid[]`),
     // The issue's section in its home project. Set exactly when parent_id is null (a child follows its root item).
     sectionId: uuid('section_id').references(() => projectSection.id, { onDelete: 'restrict' }),
     assigneeId: text('assignee_id').references(() => user.id, { onDelete: 'set null' }),
@@ -71,8 +76,11 @@ export const issue = pgTable(
     uniqueIndex('issue_rank_unique_idx').on(table.rank),
     index('issue_assignee_id_idx').on(table.assigneeId),
     index('issue_section_id_idx').on(table.sectionId),
+    index('issue_path_idx').using('gin', table.path),
     check('issue_dates_order_chk', sql`${table.startDate} IS NULL OR ${table.dueDate} IS NULL OR ${table.dueDate} >= ${table.startDate}`),
     check('issue_estimate_range_chk', sql`${table.estimate} IS NULL OR (${table.estimate} >= 0 AND ${table.estimate} <= 9999)`),
+    check('issue_path_depth_chk', sql`cardinality(${table.path}) = ${table.depth}`),
+    check('issue_path_parent_chk', sql`${table.parentId} IS NOT DISTINCT FROM ${table.path}[${table.depth}]`),
     check('issue_section_root_chk', sql`(${table.parentId} IS NULL) = (${table.sectionId} IS NOT NULL)`),
   ],
 )

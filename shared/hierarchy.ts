@@ -263,11 +263,23 @@ export function parentTypes(h: Hierarchy, typeId: string): IssueType[] {
   return levels.flatMap((level) => level.types)
 }
 
-/** False for a top-level type outside free mode, which never has a parent. True otherwise, even when no level sits above. */
-export function canHaveParentType(h: Hierarchy, typeId: string): boolean {
-  const found = findType(h, typeId)
-  if (!found) return true
-  return !(found.levelIndex === 0 && modeOf(h) !== 'free')
+/**
+ * The types an issue can have under a parent of `parentTypeId` (null = the top level, where every type
+ * is allowed) while every child of `childTypeIds` still fits below it, in level and then type order.
+ * An unknown parent or child type fits nothing, except in free mode, which has no level rules.
+ */
+export function fittingTypes(h: Hierarchy, parentTypeId: string | null, childTypeIds: string[]): IssueType[] {
+  const mode = modeOf(h)
+  return h.levels.flatMap((level, levelIndex) =>
+    level.types.filter((type) => {
+      if (parentTypeId !== null && parentRefusal(h, type.id, { key: '', typeId: parentTypeId }) !== null) return false
+      if (mode === 'free') return true
+      return childTypeIds.every((childTypeId) => {
+        const child = findType(h, childTypeId)
+        return !!child && parentLevelAllowed(mode, child.levelIndex, levelIndex)
+      })
+    }),
+  )
 }
 
 /** The type a child gets when it is created under `parentTypeId` without a type of its own. */

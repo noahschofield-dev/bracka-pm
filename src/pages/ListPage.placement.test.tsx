@@ -94,12 +94,12 @@ describe('ListPage: a project that lists items from another project', () => {
     await waitFor(() => expect(api.moveIssue).toHaveBeenCalledWith('own1', { afterId: 'shared' }))
   })
 
-  it('E39: Move to… is disabled for the foreign item with the reason', async () => {
+  it('E39: Make subtask of… is disabled for the foreign item with the reason', async () => {
     localStorage.setItem('bracka.list.expanded.u-ada.p-ops', JSON.stringify(['shared']))
     renderList()
     await ready()
     await userEvent.click(within(row('kid')).getByRole('button', { name: 'Actions for BRK-6' }))
-    const item = screen.getByRole('menuitem', { name: 'Move to…' })
+    const item = screen.getByRole('menuitem', { name: 'Make subtask of…' })
     expect(item).toHaveAttribute('aria-disabled', 'true')
     expect(item).toHaveAttribute('title', 'Open it in its own project to change its parent')
   })

@@ -3,6 +3,7 @@ import type { Issue } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
+import { withTreePaths } from '../test/tree-helpers.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultSectionId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 
 beforeEach(resetDatabase)
@@ -29,7 +30,8 @@ describe('E19: GET /api/issues with 5,000 issues', () => {
     for (let i = 0; i < 2500; i++) rowFor(`Sub ${i}`, ids['Sub-task'], stories[i % 2000])
     expect(rows).toHaveLength(5000)
     // Parents must exist before children; rows are already in that order.
-    for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(rows.slice(i, i + 500))
+    const treeRows = withTreePaths(rows)
+    for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(treeRows.slice(i, i + 500))
 
     const start = performance.now()
     const res = await api(`/api/issues?projectId=${projectId}`, { cookie })
@@ -86,7 +88,8 @@ describe('E31: a project that lists 5,000 issues, 2,000 of them below one extra 
     for (let i = 0; i < 2999; i++) {
       rows.push({ id: crypto.randomUUID(), projectId: opsId, number: i + 1, title: `Ops ${i}`, typeId: ids.Task, sectionId: opsProject.sections[0].id, rank: next() })
     }
-    for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(rows.slice(i, i + 500))
+    const treeRows = withTreePaths(rows)
+    for (let i = 0; i < rows.length; i += 500) await db.insert(issueTable).values(treeRows.slice(i, i + 500))
 
     const add = await api(`/api/issues/${epicId}/projects`, {
       method: 'POST',

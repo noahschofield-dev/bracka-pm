@@ -1,13 +1,14 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import type { Hierarchy } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
-import { createIssue, getHierarchy, hierarchyPath, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, getHierarchy, hierarchyPath, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
+afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
 type IssueRes = { issue: Issue }
@@ -323,13 +324,15 @@ describe('recursive CTEs terminate on corrupt data (CYCLE clause)', () => {
     const { cookie } = await signUp()
     const a = await createIssue(cookie, { title: 'A' })
     const b = await createIssue(cookie, { title: 'B' })
-    await db.update(issueTable).set({ parentId: b.id, sectionId: null }).where(eq(issueTable.id, a.id))
-    await db.update(issueTable).set({ parentId: a.id, sectionId: null }).where(eq(issueTable.id, b.id))
+    await db.update(issueTable).set({ parentId: b.id, sectionId: null, depth: 1, path: [b.id] }).where(eq(issueTable.id, a.id))
+    await db.update(issueTable).set({ parentId: a.id, sectionId: null, depth: 1, path: [a.id] }).where(eq(issueTable.id, b.id))
     const list = await api(`/api/issues?projectId=${await defaultProjectId()}`, { cookie })
     expect(list.status).toBe(200)
     const anc = await api(`/api/issues/${a.id}/ancestors`, { cookie })
     expect(anc.status).toBe(200)
     const cyc = await api(`/api/issues/${a.id}`, { ...send('PATCH', { parentId: b.id }), cookie })
     expect(cyc.status).toBe(400)
+    // The cycle can't pass the path check, so clear it before the afterEach consistency check.
+    await resetDatabase()
   })
 })

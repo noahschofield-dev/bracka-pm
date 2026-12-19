@@ -6,6 +6,7 @@ import type {
   MoveToProjectBody,
   MoveToProjectResult,
   NewIssue,
+  PromoteIssueBody,
 } from '../../../shared/issue.ts'
 import { apiRequest } from '../../lib/api'
 
@@ -32,6 +33,12 @@ export async function listLabels(): Promise<string[]> {
 /** Re-parents and/or reorders an issue (the server checks the hierarchy rules). */
 export async function moveIssue(id: string, body: MoveIssueBody): Promise<Issue> {
   return (await apiRequest<{ issue: Issue }>(`/api/issues/${id}/move`, { method: 'POST', body: JSON.stringify(body) }))
+    .issue
+}
+
+/** Promotes an issue one level: under its grandparent (or at the top level), right after its old parent. */
+export async function promoteIssue(id: string, body: PromoteIssueBody): Promise<Issue> {
+  return (await apiRequest<{ issue: Issue }>(`/api/issues/${id}/promote`, { method: 'POST', body: JSON.stringify(body) }))
     .issue
 }
 

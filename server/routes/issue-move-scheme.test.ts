@@ -1,12 +1,13 @@
 // Moving items between projects on different hierarchy schemes: E29 to E32.
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import type { MoveToProjectResult } from '../../shared/issue.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { addToProject, createProject, switchScheme } from '../test/project-helpers.ts'
 import { copyOfDefault, flatScheme, freeScheme, mapByName, typeIds } from '../test/scheme-helpers.ts'
-import { createIssue, getHierarchy, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
+import { createIssue, getHierarchy, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
+afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
 const UNKNOWN = '00000000-0000-4000-8000-000000000000'

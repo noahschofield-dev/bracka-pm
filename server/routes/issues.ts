@@ -10,6 +10,7 @@ import {
   ISSUE_TITLE_MAX,
   LABELS_PER_ISSUE_MAX,
   LABEL_NAME_MAX,
+  SUBTREE_DEPTH_MAX,
   issueKey,
   parseIssueKey,
   type Issue,
@@ -19,18 +20,22 @@ import {
 import { DESCRIPTION_FORMATS, DESCRIPTION_INPUT_MAX } from '../../shared/richText.ts'
 import { db } from '../db/index.ts'
 import { issue, issueProject, project } from '../db/schema.ts'
-import { getAncestors, getRollups, listedIssueIds, rankOrder, type IssueScope } from '../hierarchy/queries.ts'
+import { getAncestors, getRollups, getSubtree, listedIssueIds, rankOrder, type IssueScope } from '../hierarchy/queries.ts'
 import {
+  applyMove,
   checkIssueUpdate,
   HierarchyRuleError,
   planMove,
+  planPromotion,
   rankForNewIssue,
   resolveCreateType,
   ruleErrorResponse,
   validationErrorResponse,
   withHierarchyLock,
+  type Placement,
   type Tx,
 } from '../hierarchy/rules.ts'
+import { lockForReparent, rebaseDescendants, samePosition } from '../hierarchy/tree.ts'
 import { normalizeDescription } from '../issues/description.ts'
 import {
   DATE_ORDER_MESSAGE,
@@ -131,12 +136,25 @@ const moveBody = z
     beforeId: z.uuid('Invalid issue id').optional(),
     afterId: z.uuid('Invalid issue id').optional(),
     projectId: z.uuid('Invalid project id').optional(),
+    typeId: z.uuid('Invalid issue type id').optional(),
   })
   .refine((body) => !(body.beforeId && body.afterId), 'Give beforeId or afterId, not both')
+  .refine((body) => body.typeId === undefined || body.parentId !== undefined, {
+    message: 'Give parentId when changing the type',
+    path: ['typeId'],
+  })
+  .refine((body) => body.typeId === undefined || body.projectId === undefined, {
+    message: 'Give typeId or projectId, not both',
+    path: ['typeId'],
+  })
   .refine(
     (body) => body.parentId !== undefined || body.beforeId !== undefined || body.afterId !== undefined,
     'Nothing to move',
   )
+
+const promoteBody = z.object({ typeId: z.uuid('Invalid issue type id').optional() })
+
+const SUBTREE_DEPTH_MESSAGE = `Depth must be a whole number from 1 to ${SUBTREE_DEPTH_MAX}`
 
 const moveToProjectBody = z.object({
   projectId: projectIdSchema,
@@ -291,6 +309,8 @@ export const issuesRoutes = new Hono<AuthEnv>()
             status,
             typeId: resolved.typeId,
             parentId: resolved.parentId,
+            path: resolved.path,
+            depth: resolved.depth,
             sectionId: resolved.parentId ? null : await firstSectionId(tx, projectId),
             assigneeId: assigneeId ?? null,
             reporterId: reporterId ?? c.get('user').id,
@@ -384,10 +404,13 @@ export const issuesRoutes = new Hono<AuthEnv>()
       const normalized = normalizeDescription(description, descriptionFormat)
       const run = async (tx: Tx) => {
         await assertIssuesWritable(tx, [id])
-        let sectionId: string | null | undefined
+        let placement: Placement | undefined
         if (columns.typeId !== undefined || columns.parentId !== undefined) {
-          ;({ sectionId } = await checkIssueUpdate(tx, id, { typeId: columns.typeId, parentId: columns.parentId }))
+          ;({ placement } = await checkIssueUpdate(tx, id, { typeId: columns.typeId, parentId: columns.parentId }))
         }
+        // Lock the issue, its subtree and the new parent in id order before any other row lock on them.
+        const moved = !!placement && !samePosition(placement.old, placement.position)
+        if (moved) await lockForReparent(tx, id, columns.parentId ?? null)
         const [current] = await tx.select().from(issue).where(eq(issue.id, id)).for('update')
         if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
         if (typeof columns.assigneeId === 'string') await assertUserExists(tx, columns.assigneeId, 'assigneeId')
@@ -402,9 +425,15 @@ export const issuesRoutes = new Hono<AuthEnv>()
         // updatedAt is set explicitly so a labels-only change still counts as an edit.
         const [updated] = await tx
           .update(issue)
-          .set({ ...columns, ...(sectionId !== undefined && { sectionId }), ...normalized, updatedAt: new Date() })
+          .set({
+            ...columns,
+            ...(placement && { sectionId: placement.sectionId, path: placement.position.path, depth: placement.position.depth }),
+            ...normalized,
+            updatedAt: new Date(),
+          })
           .where(eq(issue.id, id))
           .returning()
+        if (placement && moved) await rebaseDescendants(tx, id, placement.old, placement.position)
         if (labels !== undefined) await setIssueLabels(tx, id, labels)
         return updated
       }
@@ -446,12 +475,28 @@ export const issuesRoutes = new Hono<AuthEnv>()
           const [unchanged] = await tx.select().from(issue).where(eq(issue.id, id))
           return unchanged
         }
-        const [updated] = await tx
-          .update(issue)
-          .set({ parentId: plan.parentId, sectionId: plan.sectionId, rank: plan.rank })
-          .where(eq(issue.id, id))
-          .returning()
-        return updated
+        return applyMove(tx, id, plan)
+      })
+      return c.json({ issue: await withExtras(row) })
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Promote an issue one level: under its grandparent (or at the top level), right after its old
+  // parent. The grandparent is worked out under the lock. `typeId` changes the type in the same step.
+  .post('/:id/promote', async (c) => {
+    const id = c.req.param('id')
+    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
+
+    const parsed = promoteBody.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return validationErrorResponse(c, parsed.error)
+
+    try {
+      const row = await withHierarchyLock(async (tx) => {
+        await assertIssuesWritable(tx, [id])
+        const plan = await planPromotion(tx, id, parsed.data.typeId)
+        return applyMove(tx, id, plan)
       })
       return c.json({ issue: await withExtras(row) })
     } catch (err) {
@@ -545,6 +590,24 @@ export const issuesRoutes = new Hono<AuthEnv>()
     if (!parent) return c.json({ error: 'Not found' }, 404)
 
     const rows = await db.select().from(issue).where(eq(issue.parentId, id)).orderBy(rankOrder, asc(issue.number))
+    return c.json({ issues: await listWithExtras(rows) })
+  })
+
+  // The issue and its descendants down to `depth` levels below it (all without `depth`), parents always
+  // before their children. Every issue has its full roll-up, so a client can tell which have more to load.
+  .get('/:id/subtree', async (c) => {
+    const id = c.req.param('id')
+    if (!z.uuid().safeParse(id).success) return c.json({ error: 'Not found' }, 404)
+    const rawDepth = c.req.query('depth')
+    let levels: number | undefined
+    if (rawDepth !== undefined) {
+      levels = /^\d{1,6}$/.test(rawDepth) ? Number(rawDepth) : NaN
+      if (!(levels >= 1 && levels <= SUBTREE_DEPTH_MAX)) return c.json({ error: SUBTREE_DEPTH_MESSAGE, field: 'depth' }, 400)
+    }
+    const [root] = await db.select().from(issue).where(eq(issue.id, id))
+    if (!root) return c.json({ error: 'Not found' }, 404)
+
+    const rows = [root, ...(await getSubtree(db, root, levels))]
     return c.json({ issues: await listWithExtras(rows) })
   })
 

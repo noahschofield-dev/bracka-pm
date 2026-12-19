@@ -476,7 +476,8 @@ describe('migrations 0013 to 0015 (hierarchy schemes)', () => {
     const before: Record<string, unknown[]> = {}
     for (const [table, order] of tables) before[table] = await snapshot(c, table, order)
 
-    await applyRange(c, 13, journal.entries.length)
+    // Up to 0015 only: 0016 adds columns to issue, and this snapshot compares whole rows.
+    await applyRange(c, 13, 16)
 
     for (const [table, order] of tables) expect(await snapshot(c, table, order), table).toEqual(before[table])
     const schemes = (await c.query(`SELECT id, name, mode, max_depth, depth_labels, is_default FROM hierarchy_scheme`)).rows
@@ -529,5 +530,111 @@ describe('migrations 0013 to 0015 (hierarchy schemes)', () => {
       expect((await c.query(`INSERT INTO hierarchy_scheme (name, max_depth) VALUES ('D' || coalesce($1::int::text, 'null'), $1::int)`, [good])).rowCount).toBe(1)
     }
     await expect(c.query(`INSERT INTO hierarchy_scheme (name, mode) VALUES ('Odd', 'wild')`)).rejects.toThrow(/hierarchy_mode/)
+  }, 60_000)
+})
+
+describe('migrations 0016 to 0018 (issue path and depth)', () => {
+  const tags = journal.entries.map((e) => e.tag)
+
+  it('the journal lists 0016 (generated), 0017_backfill_issue_paths (custom) and 0018 (generated) in order', () => {
+    expect(tags[16]).toMatch(/^0016_/)
+    expect(tags[17]).toBe('0017_backfill_issue_paths')
+    expect(tags[18]).toMatch(/^0018_/)
+  })
+
+  it('E1: trees of several depths in two projects (one archived) and childless issues -> path and depth match parent_id; every other column is unchanged, updated_at included', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 16)
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const ops = (
+      await c.query(`INSERT INTO project (name, key, icon, color, archived_at, scheme_id) VALUES ('Operations','OPS','folder','#4f46e5', now(), (SELECT id FROM hierarchy_scheme WHERE is_default)) RETURNING id`)
+    ).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    const sectionOf = async (p: string) => (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [p])).rows[0]?.id as string | undefined
+    const opsSection = (
+      await c.query(`INSERT INTO project_section (project_id, name, position) VALUES ($1,'Main',0) RETURNING id`, [ops])
+    ).rows[0].id as string
+    const sections: Record<string, string> = { [brk]: (await sectionOf(brk))!, [ops]: opsSection }
+    let rank = 0
+    const insert = async (project: string, number: number, title: string, parent: string | null) =>
+      (
+        await c.query(
+          `INSERT INTO issue (project_id, number, title, type_id, rank, parent_id, section_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'2025-01-01T10:00:00Z','2025-01-02T10:00:00Z') RETURNING id`,
+          [project, number, title, typeId, `a${rank++}`, parent, parent ? null : sections[project]],
+        )
+      ).rows[0].id as string
+    // BRK: a 5-level chain with a side branch, a childless top-level issue; OPS: a 3-level tree.
+    const a = await insert(brk, 1, 'A', null)
+    const b = await insert(brk, 2, 'B', a)
+    const cc = await insert(brk, 3, 'C', b)
+    const d = await insert(brk, 4, 'D', cc)
+    await insert(brk, 5, 'E', d)
+    await insert(brk, 6, 'Side', b)
+    await insert(brk, 7, 'Lonely', null)
+    const o1 = await insert(ops, 1, 'O1', null)
+    const o2 = await insert(ops, 2, 'O2', o1)
+    await insert(ops, 3, 'O3', o2)
+    await insert(ops, 4, 'O4', o1)
+
+    const before = (await c.query(`SELECT to_jsonb(t) AS row FROM issue t ORDER BY title`)).rows.map((r) => r.row)
+    await applyRange(c, 16, journal.entries.length)
+
+    const after = (await c.query(`SELECT to_jsonb(t) - 'depth' - 'path' AS row FROM issue t ORDER BY title`)).rows.map((r) => r.row)
+    expect(after).toEqual(before)
+    const rows = (await c.query(`SELECT title, depth, path::text[] AS path, parent_id FROM issue ORDER BY title`)).rows
+    const id = (title: string) => before.find((r) => r.title === title).id as string
+    const expectPos = (title: string, ancestors: string[]) => {
+      const row = rows.find((r) => r.title === title)
+      expect(row.path, title).toEqual(ancestors.map(id))
+      expect(row.depth, title).toBe(ancestors.length)
+    }
+    expectPos('A', [])
+    expectPos('B', ['A'])
+    expectPos('C', ['A', 'B'])
+    expectPos('D', ['A', 'B', 'C'])
+    expectPos('E', ['A', 'B', 'C', 'D'])
+    expectPos('Side', ['A', 'B'])
+    expectPos('Lonely', [])
+    expectPos('O1', [])
+    expectPos('O2', ['O1'])
+    expectPos('O3', ['O1', 'O2'])
+    expectPos('O4', ['O1'])
+  }, 60_000)
+
+  it('E2: no issues -> the migrations succeed and the columns and checks exist', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue`)).rows[0].n).toBe(0)
+    const names = (await c.query(`SELECT conname FROM pg_constraint WHERE conrelid = 'issue'::regclass`)).rows.map((r) => r.conname)
+    expect(names).toEqual(expect.arrayContaining(['issue_path_depth_chk', 'issue_path_parent_chk']))
+    const idx = (await c.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'issue_path_idx'`)).rows
+    expect(idx[0].indexdef).toMatch(/gin/i)
+  }, 60_000)
+
+  it('E3: a parent_id without its path, a wrong depth, or a path that does not end in the parent is refused', async () => {
+    const c = await reset()
+    await applyRange(c, 0, journal.entries.length)
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    const section = (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [brk])).rows[0].id as string
+    const insert = async (n: number, parent: string | null, path: string[], depth: number) =>
+      c.query(`INSERT INTO issue (project_id, number, title, type_id, rank, parent_id, section_id, path, depth) VALUES ($1,$2,'T',$3,$4,$5,$6,$7::uuid[],$8) RETURNING id`, [brk, n, typeId, `a${n}`, parent, parent ? null : section, path, depth])
+    const root = (await insert(1, null, [], 0)).rows[0].id as string
+    const other = (await insert(2, null, [], 0)).rows[0].id as string
+    const child = (await insert(3, root, [root], 1)).rows[0].id as string
+
+    // parent_id without the path (the defaults)
+    await expect(c.query(`INSERT INTO issue (project_id, number, title, type_id, rank, parent_id) VALUES ($1,4,'T',$2,'a4',$3)`, [brk, typeId, root])).rejects.toThrow(/issue_path_parent_chk/)
+    // wrong depth
+    await expect(insert(5, root, [root], 3)).rejects.toThrow(/issue_path_depth_chk/)
+    // a path that doesn't end in the parent
+    await expect(insert(6, root, [other], 1)).rejects.toThrow(/issue_path_parent_chk/)
+    // a path on an issue without a parent
+    await expect(insert(7, null, [root], 1)).rejects.toThrow(/issue_path_parent_chk/)
+    // changing parent_id alone on an existing row
+    await expect(c.query(`UPDATE issue SET parent_id = $1 WHERE id = $2`, [other, child])).rejects.toThrow(/issue_path_parent_chk/)
+    await expect(c.query(`UPDATE issue SET parent_id = NULL WHERE id = $1`, [child])).rejects.toThrow(/issue_path_/)
+    // a consistent write is fine
+    await c.query(`UPDATE issue SET parent_id = $1, path = $2::uuid[], depth = 1 WHERE id = $3`, [other, [other], child])
   }, 60_000)
 })
