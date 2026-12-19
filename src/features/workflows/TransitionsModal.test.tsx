@@ -319,3 +319,44 @@ describe('E35: long names and HTML', () => {
     expect(save()).toBeInTheDocument()
   })
 })
+
+describe('Rule-off hint and what it describes (review S1)', () => {
+  const OFF_HINT =
+    'The rule is off: items can move from any status to any other. Any moves already saved are kept. Changes to the boxes are only saved while the rule is on.'
+  const ON_HINT =
+    'Items can only change status along the ticked moves. A row is where an item is now, a column is where it goes.'
+
+  it('S1: with the rule off the hint says saved moves are kept and box changes are only saved while the rule is on', () => {
+    setup()
+    expect(screen.getByText(OFF_HINT)).toBeInTheDocument()
+    expect(screen.queryByText(/ticked moves are kept/)).not.toBeInTheDocument()
+  })
+
+  it('S1: the hint follows the rule checkbox', async () => {
+    const { user } = setup()
+    await user.click(rule())
+    expect(screen.getByText(ON_HINT)).toBeInTheDocument()
+    expect(screen.queryByText(OFF_HINT)).not.toBeInTheDocument()
+    await user.click(rule())
+    expect(screen.getByText(OFF_HINT)).toBeInTheDocument()
+  })
+
+  it('S1: with the rule off and moves saved, saving sends the saved list back, dropping box changes made while the rule was on', async () => {
+    vi.mocked(api.setTransitions).mockResolvedValue(base())
+    const { user } = setup({ ...base(), enforceTransitions: false, transitions: [pair('a', 'b')] })
+    expect(matrixBoxes().filter((b) => b.checked)).toHaveLength(1)
+    await user.click(rule())
+    await user.click(box('Doing', 'Shipped'))
+    await user.click(rule())
+    await user.click(save())
+    expect(api.setTransitions).toHaveBeenCalledWith('wf-1', { enforce: false, transitions: [pair('a', 'b')] })
+  })
+
+  it('S2: with the rule off and an empty saved list, every box starts ticked and saving sends the empty list', async () => {
+    vi.mocked(api.setTransitions).mockResolvedValue(base())
+    const { user } = setup({ ...base(), enforceTransitions: false, transitions: [] })
+    expect(matrixBoxes().every((b) => b.checked)).toBe(true)
+    await user.click(save())
+    expect(api.setTransitions).toHaveBeenCalledWith('wf-1', { enforce: false, transitions: [] })
+  })
+})

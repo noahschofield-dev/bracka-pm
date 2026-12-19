@@ -125,7 +125,7 @@ export default function TransitionsModal({ open, workflow, onClose, onSaved, onR
         <p className="transitions-modal__hint">
           {enforce
             ? 'Items can only change status along the ticked moves. A row is where an item is now, a column is where it goes.'
-            : 'The rule is off: items can move from any status to any other. The ticked moves are kept for when you turn it on.'}
+            : 'The rule is off: items can move from any status to any other. Any moves already saved are kept. Changes to the boxes are only saved while the rule is on.'}
         </p>
         <div className="transitions-modal__buttons">
           <PageButton title="Allow all" variant="secondary" disabled={!enforce || saving} onClick={() => setPairs(everyPair(workflow))} />
