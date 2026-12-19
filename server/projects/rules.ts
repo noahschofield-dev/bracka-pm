@@ -153,6 +153,7 @@ export async function moveSubtreeToProject(tx: Tx, id: string, body: MoveToProje
     const mapping = await checkTypeMapping(tx, {
       usage,
       childWhere: sql`c.id <> ${id}::uuid and c.id in (${subtree})`,
+      rootWhere: sql`r.id = ${id}::uuid`,
       target: targetScheme,
       typeMap: body.typeMap,
       action: `Can't move ${key} to ${target.name}`,

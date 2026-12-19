@@ -5,16 +5,22 @@ import { asc, count, desc, eq, sql, type SQL } from 'drizzle-orm'
 import {
   brokenLinks,
   levelIndexByType,
-  type Hierarchy,
+  maxDepthOf,
+  modeOf,
+  HIERARCHY_MODES,
+  type HierarchyMode,
   type HierarchyScheme,
+  type RuledHierarchy,
+  type SchemeUpdate,
   type TypeMap,
   type TypeUsage,
 } from '../../shared/hierarchy.ts'
 import { hierarchyLevel, hierarchyScheme, issue, issueType, project } from '../db/schema.ts'
 import { insertLevels, STARTER_HIERARCHY, type LevelSeed } from './defaults.ts'
-import type { Executor } from './queries.ts'
+import { conflictsFor, deeperThan, type Executor } from './queries.ts'
 import {
   buildLevels,
+  childInScheme,
   HierarchyRuleError,
   linkedConflicts,
   loadHierarchy,
@@ -57,6 +63,9 @@ export async function loadSchemes(executor: Executor): Promise<HierarchyScheme[]
     id: scheme.id,
     name: scheme.name,
     isDefault: scheme.isDefault,
+    mode: scheme.mode,
+    maxDepth: scheme.maxDepth,
+    depthLabels: scheme.depthLabels,
     projectCount: projectsByScheme.get(scheme.id) ?? 0,
     levels: buildLevels(
       levels.filter((level) => level.schemeId === scheme.id),
@@ -71,7 +80,16 @@ export async function loadScheme(executor: Executor, id: string): Promise<Hierar
   if (!row) return null
   const [used] = await executor.select({ count: count() }).from(project).where(eq(project.schemeId, id))
   const hierarchy = await loadHierarchy(executor, id)
-  return { id: row.id, name: row.name, isDefault: row.isDefault, projectCount: used.count, levels: hierarchy.levels }
+  return {
+    id: row.id,
+    name: row.name,
+    isDefault: row.isDefault,
+    mode: row.mode,
+    maxDepth: row.maxDepth,
+    depthLabels: row.depthLabels,
+    projectCount: used.count,
+    levels: hierarchy.levels,
+  }
 }
 
 /** The id of the default scheme, or null when there is none. */
@@ -96,8 +114,14 @@ async function assertSchemeNameFree(executor: Executor, name: string, excludeId?
   }
 }
 
-/** Creates a scheme, empty (one level and one type) or as a copy of another. Returns its id. */
-export async function createScheme(tx: Tx, input: { name: string; copyFromId?: string }): Promise<string> {
+/**
+ * Creates a scheme, empty (one level and one type, in `mode`) or as a copy of another (which keeps
+ * its source's mode, max depth and depth labels). Returns its id.
+ */
+export async function createScheme(
+  tx: Tx,
+  input: { name: string; copyFromId?: string; mode?: HierarchyMode },
+): Promise<string> {
   await assertSchemeNameFree(tx, input.name)
   let levels: readonly LevelSeed[] = STARTER_HIERARCHY
   let source: SchemeRow | undefined
@@ -115,17 +139,73 @@ export async function createScheme(tx: Tx, input: { name: string; copyFromId?: s
     .values({
       name: input.name,
       isDefault: false,
-      ...(source ? { mode: source.mode, maxDepth: source.maxDepth, depthLabels: source.depthLabels } : {}),
+      ...(source
+        ? { mode: source.mode, maxDepth: source.maxDepth, depthLabels: source.depthLabels }
+        : input.mode
+          ? { mode: input.mode }
+          : {}),
     })
     .returning({ id: hierarchyScheme.id })
   await insertLevels(tx, row.id, levels)
   return row.id
 }
 
-export async function renameScheme(tx: Tx, id: string, name: string): Promise<void> {
-  await requireScheme(tx, id)
-  await assertSchemeNameFree(tx, name, id)
-  await tx.update(hierarchyScheme).set({ name }).where(eq(hierarchyScheme.id, id))
+const MODE_STRICTNESS = Object.fromEntries(HIERARCHY_MODES.map((mode, index) => [mode, HIERARCHY_MODES.length - index])) as Record<
+  HierarchyMode,
+  number
+>
+
+const FREE_ONLY = 'Max depth and depth labels are only for free mode.'
+
+/**
+ * Changes a scheme's name, mode, max depth and depth labels in one write. Loosening the mode always
+ * works. Tightening it, or setting a lower max depth, is refused while items would break the rule.
+ */
+export async function updateScheme(tx: Tx, id: string, changes: SchemeUpdate): Promise<void> {
+  const row = await requireScheme(tx, id)
+  if (changes.name !== undefined) await assertSchemeNameFree(tx, changes.name, id)
+
+  const mode = changes.mode ?? row.mode
+  let maxDepth = row.maxDepth
+  let depthLabels = row.depthLabels
+  if (mode === 'free') {
+    if (changes.maxDepth !== undefined) maxDepth = changes.maxDepth
+    if (changes.depthLabels !== undefined) depthLabels = changes.depthLabels
+  } else {
+    if (changes.maxDepth !== undefined && changes.maxDepth !== null) throw ruleError(FREE_ONLY, 'maxDepth')
+    if (changes.depthLabels !== undefined && changes.depthLabels.length > 0) throw ruleError(FREE_ONLY, 'depthLabels')
+    maxDepth = null
+    depthLabels = []
+  }
+
+  if (MODE_STRICTNESS[mode] > MODE_STRICTNESS[row.mode]) {
+    const h = await loadHierarchy(tx, id)
+    const broken = brokenLinks(await loadTypeLinks(tx, childInScheme(id)), levelIndexByType(h), mode)
+    if (broken.length > 0) {
+      const conflicts = await linkedConflicts(tx, { child: broken }, childInScheme(id))
+      const rule = mode === 'strict' ? "isn't exactly one level above them" : "isn't on a level above them"
+      throw new HierarchyRuleError(
+        `Can't change "${row.name}" to ${mode}: ${plural(conflicts.count, 'issue')} ${conflicts.count === 1 ? 'has' : 'have'} a parent that ${rule}. Change their parent or type first.`,
+        { field: 'mode', conflicts },
+      )
+    }
+  }
+
+  if (maxDepth !== null && (row.maxDepth === null || maxDepth < row.maxDepth)) {
+    const rootWhere = sql`r.parent_id is null and r.project_id in (select p.id from project p where p.scheme_id = ${id}::uuid)`
+    const conflicts = await conflictsFor(tx, sql`${issue.id} in ${deeperThan(rootWhere, maxDepth)}`)
+    if (conflicts.count > 0) {
+      throw new HierarchyRuleError(
+        `Can't set the max depth to ${maxDepth}: ${plural(conflicts.count, 'issue')} ${conflicts.count === 1 ? 'is' : 'are'} deeper than that. Move them up first.`,
+        { field: 'maxDepth', conflicts },
+      )
+    }
+  }
+
+  await tx
+    .update(hierarchyScheme)
+    .set({ ...(changes.name === undefined ? {} : { name: changes.name }), mode, maxDepth, depthLabels })
+    .where(eq(hierarchyScheme.id, id))
 }
 
 /** Deletes a scheme that no project uses and that isn't the default. Its levels and types go with it. */
@@ -145,16 +225,18 @@ export async function deleteScheme(tx: Tx, id: string): Promise<void> {
 }
 
 /**
- * Checks that every type in `usage` can be replaced by a type of `target`, and that the parent
- * links among the affected issues (children matching `childWhere`, a condition on alias `c`) stay
- * exactly one level apart. Returns old type id -> new type id. Writes nothing.
+ * Checks that every type in `usage` can be replaced by a type of `target`, that the parent links
+ * among the affected issues (children matching `childWhere`, a condition on alias `c`) fit the
+ * target's mode, and that no tree gets deeper than its max depth (counted from the root issues
+ * matching `rootWhere`, a condition on alias `r`). Returns old type id -> new type id. Writes nothing.
  */
 export async function checkTypeMapping(
   executor: Executor,
   input: {
     usage: TypeUsage[]
     childWhere: SQL
-    target: Hierarchy & { name: string }
+    rootWhere: SQL
+    target: RuledHierarchy & { name: string }
     typeMap?: TypeMap
     action: string
   },
@@ -176,13 +258,26 @@ export async function checkTypeMapping(
 
   const newLevels = new Map<string, number>()
   for (const [oldId, newId] of mapping) newLevels.set(oldId, targetLevels.get(newId)!)
-  const broken = brokenLinks(await loadTypeLinks(executor, input.childWhere), newLevels)
+  const mode = modeOf(input.target)
+  const broken = brokenLinks(await loadTypeLinks(executor, input.childWhere), newLevels, mode)
   if (broken.length > 0) {
     const conflicts = await linkedConflicts(executor, { child: broken }, input.childWhere)
     throw new HierarchyRuleError(
-      `${input.action}: ${plural(conflicts.count, 'issue')} would no longer be one level below their parent. Choose other types, or remove those parent links first.`,
+      mode === 'strict'
+        ? `${input.action}: ${plural(conflicts.count, 'issue')} would no longer be one level below their parent. Choose other types, or remove those parent links first.`
+        : `${input.action}: ${plural(conflicts.count, 'issue')} would no longer have a parent on a level above them. Choose other types, or remove those parent links first.`,
       { conflicts },
     )
+  }
+  const maxDepth = maxDepthOf(input.target)
+  if (maxDepth !== null) {
+    const conflicts = await conflictsFor(executor, sql`${issue.id} in ${deeperThan(input.rootWhere, maxDepth)}`)
+    if (conflicts.count > 0) {
+      throw new HierarchyRuleError(
+        `${input.action}: ${plural(conflicts.count, 'issue')} ${conflicts.count === 1 ? 'is' : 'are'} deeper than the ${maxDepth} levels "${input.target.name}" allows. Move them up first.`,
+        { conflicts },
+      )
+    }
   }
   return mapping
 }

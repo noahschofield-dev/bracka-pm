@@ -12,13 +12,23 @@ import { Link } from 'react-router'
 import PageButton from '../../components/Buttons/PageButton'
 import Modal from '../../components/Modal/Modal'
 import PageHeader from '../../components/PageHeader/PageHeader'
-import type { Hierarchy, HierarchyConflicts, HierarchyLevel, IssueType } from '../../../shared/hierarchy.ts'
+import {
+  modeOf,
+  type Hierarchy,
+  type HierarchyMode,
+  type HierarchyConflicts,
+  type HierarchyLevel,
+  type HierarchyScheme,
+  type IssueType,
+  type SchemeUpdate,
+} from '../../../shared/hierarchy.ts'
 import { ApiError } from '../../lib/api'
-import { deleteLevel, deleteType, getScheme, updateLevel, updateType } from './api'
+import { deleteLevel, deleteType, getScheme, updateLevel, updateScheme, updateType } from './api'
 import ConflictAlert from './ConflictAlert'
 import IssueTypeIcon from './IssueTypeIcon'
 import IssueTypeModal from './IssueTypeModal'
 import LevelModal from './LevelModal'
+import SchemeRules from './SchemeRules'
 import './HierarchyEditor.scss'
 
 type LevelModalState = {
@@ -35,6 +45,12 @@ type Confirm = { kind: 'level' | 'type'; id: string; name: string }
 type Dragging = { kind: 'level' | 'type'; id: string }
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+
+const INTRO: Record<HierarchyMode, string> = {
+  strict: 'Issues can have a parent on the level directly above. Top-level issues have no parent.',
+  flexible: 'Issues can have a parent on any level above. Top-level issues have no parent.',
+  free: "Any issue can be the parent of any other. Levels don't limit nesting. They only group the types here and in the type picker.",
+}
 
 /** The settings page of one hierarchy scheme: edit its levels and issue types. */
 export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
@@ -92,7 +108,7 @@ export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
   }
 
   /** Runs one change at a time. Returns the new hierarchy, or null if it was refused. */
-  async function run(action: () => Promise<Hierarchy>): Promise<Hierarchy | null> {
+  async function run<T extends Hierarchy>(action: () => Promise<T>): Promise<T | null> {
     if (busyRef.current) return null
     busyRef.current = true
     setBusy(true)
@@ -146,6 +162,14 @@ export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
       }
     }
     announceType(await run(() => updateType(schemeId, type.id, changes)), type.id)
+  }
+
+  /** Saves the mode, max depth and depth labels. Focus goes back to "Save rules" either way. */
+  async function saveRules(changes: SchemeUpdate): Promise<HierarchyScheme | null> {
+    pendingFocus.current = { primary: 'save-rules', fallback: 'save-rules' }
+    const saved = await run(() => updateScheme(schemeId, changes))
+    if (saved) setAnnouncement('Nesting rules saved.')
+    return saved
   }
 
   async function makeDefault(type: IssueType) {
@@ -252,6 +276,7 @@ export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
   }
 
   const levels = hierarchy?.levels ?? []
+  const mode = hierarchy ? modeOf(hierarchy) : 'strict'
   const addLevelButton = (position: number, label: string) => (
     <PageButton
       variant="tertiary"
@@ -283,7 +308,7 @@ export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
         }
       />
       <p className="hierarchy-editor__intro">
-        Issues can have a parent on the level directly above. Top-level issues have no parent.
+        {INTRO[mode]}
         {meta && ` Used by ${plural(meta.projectCount, 'project')}. Changes here apply to all of them.`}
       </p>
 
@@ -303,6 +328,11 @@ export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
 
       {hierarchy && (
         <>
+          <SchemeRules
+            settings={{ mode, maxDepth: hierarchy.maxDepth ?? null, depthLabels: hierarchy.depthLabels ?? [] }}
+            disabled={busy}
+            onSave={saveRules}
+          />
           {levels.length > 0 && addLevelButton(0, `Add level above ${levels[0].name}`)}
           <ol className="hierarchy-editor__levels" aria-label="Hierarchy levels">
             {levels.map((level, index) => (
@@ -324,7 +354,7 @@ export default function HierarchyEditor({ schemeId }: { schemeId: string }) {
                       <DotsSixVerticalIcon size={18} />
                     </span>
                     <h2 className="hierarchy-level__name">{level.name}</h2>
-                    <span className="hierarchy-level__index">Level {index + 1}</span>
+                    {mode !== 'free' && <span className="hierarchy-level__index">Level {index + 1}</span>}
                     <div className="hierarchy-editor__buttons">
                       <PageButton
                         variant="tertiary"

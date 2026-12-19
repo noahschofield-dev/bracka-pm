@@ -326,7 +326,7 @@ create, edit, archive and restore every project (there are no per-project permis
   For an existing project, the **Hierarchy** button on its row of the Projects page opens a dialog that
   switches the scheme: every type the project's items use must be mapped to a type of the new scheme
   (same-named types are preselected but can be cleared or changed, the rest must be chosen). It applies in one transaction, or is refused with
-  the items in the way (a parent link must stay exactly one level apart). Nothing is detached, and items'
+  the items in the way (a parent link must fit the new scheme's mode, and trees must fit its max depth). Nothing is detached, and items'
   "Updated" dates don't change. An archived project can't switch until it is restored. Issues in an archived
   project can still block a hierarchy change; restore the project to fix them.
 - **Moving between schemes.** "Move to another project…" also asks for a type mapping (for the types in the
@@ -434,7 +434,7 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
 - **Create issue** (top right, or press **C** on the Board page when you aren't typing in a
   field; both are hidden in an archived project) opens a centered dialog with: Project (default: the
   current one), Type (grouped by level), Summary (required), Description
-  (rich text), Parent (only issues on the level above the chosen type), Assignee, Reporter
+  (rich text), Parent (only issues that can be the chosen type's parent in the scheme's mode: the level above when strict, any level above when flexible, any issue but itself in a free scheme, leaving out its own descendants when you change an existing issue's parent, and leaving out parents that would go over the max depth), Assignee, Reporter
   (defaults to you), Priority (default Medium), Start date, Due date, Labels (type a new label and
   press Enter) and Estimate (0 to 9999). "Assign to me" sits under the Assignee and Reporter
   fields. Errors show under the field they belong to. New issues start in "To do".
@@ -444,7 +444,10 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
   - Closing the dialog (Cancel, X, Escape or a click outside) after typing asks "Discard this
     issue?" first. Escape with a picker's list open only closes the list.
 - **Add child issue** (in a card's details panel) opens the dialog with the parent preset and the
-  Type limited to the level below it. It isn't offered on the bottom level.
+  Type limited to the types allowed below the parent (the level below when strict, any level below when flexible, every type in a free scheme) and the first of them preselected (a free scheme preselects its default type). It isn't offered when no type fits or when the parent is at the scheme's max depth.
+- **Depth labels.** In a free scheme with depth labels, a card shows a muted "Review · Task" line (the label of its
+  depth and its type) between the parent key and the title, and the details panel shows the same line above the
+  summary. Other modes, depths beyond the last label and unloaded schemes look as before.
 - **Click a card** to open its details in a docked `SidePanel` next to the board (the board
   squeezes to fit). Clicking another card switches it; the X or Escape closes it. **Every field
   is edited in place** and saved as soon as you change it (the new value shows at once; if the
@@ -498,7 +501,7 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
 | `description_format` | enum `text` / `html` (default `text`): how `description` is stored |
 | `status` | enum `todo` / `in_progress` / `done` (default `todo`) |
 | `type_id` | the issue's type (`issue_type`), required. Its level is the type's level |
-| `parent_id` | optional parent issue, on the level directly above (see "Issue hierarchy") |
+| `parent_id` | optional parent issue, on a level that fits the scheme's mode (directly above when strict; see "Issue hierarchy") |
 | `section_id` | the section in the issue's home project. Set exactly when `parent_id` is null (see "Projects") |
 | `rank` | fractional string key, unique. Orders issues in their home project (see "Issue hierarchy") |
 | `assignee_id` | optional user id; set to null if that user is deleted |
@@ -524,7 +527,7 @@ and it appears as a new column automatically.
 | Method and path | Body | Result |
 |---|---|---|
 | `GET /api/issues?projectId=` | none | `{ issues: Issue[] }` for that project in its order: the issues whose home it is, plus its **extra items** (added from other projects) and all their descendants, ordered by the item's rank **in this project**. `projectId` is **required**: missing or malformed gives `400`, an unknown project `404`. An archived project's issues are still returned. Each issue has `projectId` (its home), `key`, `typeId`, `parentId`, `rank` (the home rank), `sectionId`, `extraProjects` (`[{ projectId, sectionId, rank }]`, ordered by project key), `rollup` and the fields below. The JSON of an issue is the same whichever project it was loaded through |
-| `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or the first type on the level below the parent, when only `parentId` is given) |
+| `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or, when only `parentId` is given, the first type on the level below the parent in a strict scheme, the first type on the nearest level below that has types in a flexible one, and the scheme's default type in a free one) |
 | `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid, a hierarchy rule refuses it, the parent is in another project, or the issue's project is archived. `projectId` can't be changed here (use move to project) |
 | `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`), plus `projectId?` | `{ issue }`. Re-parents and/or places the issue next to a sibling. At the top level `projectId` names the project whose order changes (default: the home project); for an extra project only `issue_project.rank` changes. `projectId` alone is "Nothing to move" |
 | `POST /api/issues/bulk` | `{ ids (1 to 500), status?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
@@ -631,7 +634,7 @@ item's home project.
   (use drag and drop or "Move to…" for the parent, and the board's details panel for the rest).
 - **Moving issues.** Drag a row: the top third of another row puts it before that row, the bottom
   third after it, and the middle makes it a child. Drops that would break the hierarchy rules (wrong
-  level, a parent under its own child) show a red "not allowed" marker while dragging and are refused
+  level for the scheme's mode, a parent under its own child, a tree over the max depth) show a red "not allowed" marker while dragging and are refused
   with a message when dropped, with no request sent. The server checks the same rules again. Dropping
   onto an "Add issue" row makes the issue the last child of that parent. Moves aren't optimistic:
   the row jumps once the server confirms. Each row's **Actions** menu (the "…" button) also has
@@ -640,7 +643,7 @@ item's home project.
   ("Clear the sort to reorder"); Move to… still works.
 - **Quick add.** Every expanded parent that has children, and the end of the list, has an "Add issue"
   row. Type a summary and press Enter: the issue is created (a child of that parent, with the first
-  type on the level below, or the default type at the top level) and a fresh row is ready for the
+  type for a child of that parent in the scheme's mode, or the default type at the top level) and a fresh row is ready for the
   next one. Escape closes it. **Add child issue** in the Actions menu opens one under a parent that
   has no children yet.
 - **Search, filters and sort.** Search matches the key (`BRK-12` or `12`) or the summary. Filter by
@@ -706,8 +709,9 @@ starting point and left in place. If storage is unavailable they just aren't rem
 
 ## Issue hierarchy
 
-Every issue has a **type**. Types live on ordered **levels**, and an issue's parent must be on
-the level **directly above** its own. You can add as many levels and types as you like on the
+Every issue has a **type**. Types live on ordered **levels**, and each scheme has a **mode** that says
+how strictly parents are checked: **strict** (the parent is on the level directly above), **flexible** (any
+level above) or **free** (any item under any other). You can add as many levels and types as you like on the
 **Hierarchy schemes** settings pages (`/settings/hierarchy-schemes`, "HIERARCHY" in the side nav).
 Levels and types belong to a named **hierarchy scheme**, and each project uses exactly one scheme (several
 projects can share one). Every signed-in user may manage schemes (like everything else today). When
@@ -729,8 +733,10 @@ workspaces arrive, `hierarchy_scheme` gets a `workspace_id`.
 - Invariants (kept under `withHierarchyLock`): **I14** an issue's type belongs to the scheme of its home project;
   **I15** exactly one scheme is the default and every scheme has at least one level and exactly one default type;
   **I3** level and type names are unique within a scheme (scheme names are unique too), case-insensitive.
-- `hierarchy_scheme.mode`, `max_depth` and `depth_labels` exist for a later phase. Nothing reads them yet:
-  every scheme is strict.
+- **Mode, max depth and depth labels** (`hierarchy_scheme.mode`, `max_depth`, `depth_labels`) are set under
+  "Nesting rules" on the scheme's settings page. See "Nesting modes" below. Existing schemes stay strict.
+- **Create** also offers "Free nesting (one type, Task)": an empty scheme in free mode. A copy keeps the mode,
+  max depth and depth labels of its source.
 
 **Concepts**
 - **Level:** a named row in the hierarchy, top first (position 0 is the top). A level can hold
@@ -741,8 +747,9 @@ workspaces arrive, `hierarchy_scheme` gets a `workspace_id`.
   `typeId` uses the default type of the project's scheme, so the Create dialog keeps working. A `typeId` from
   another scheme is refused with `400 Issue type not found`. It can't be deleted; make another type the
   default first.
-- **Parents:** top-level issues have no parent. Issues below the top level may have no parent
-  too, but if they have one it must be on the level directly above.
+- **Parents:** in a strict or flexible scheme, top-level issues have no parent. Issues below the top level may
+  have no parent too, but if they have one it must be on the level the mode allows (directly above when
+  strict, any level above when flexible). In a free scheme any issue can have any parent.
 - **Statuses and keys** don't depend on the type: every type uses To do / In progress / Done and
   `<KEY>-<number>`.
 - **Several projects:** only issues without a parent can be in other projects, and an issue that is in other
@@ -757,13 +764,15 @@ Existing issues became parentless Tasks, with ranks in `number` order.
 **Rules.** All of them live in `server/hierarchy/rules.ts`; routes never re-implement them.
 Violations return `400` with a plain message, `field` and, when issues are in the way, `conflicts`.
 The server never rewrites or detaches data to make a change fit; it refuses instead.
-- A parent must be one level above the child, and nothing can be its own ancestor.
+- A parent must fit the scheme's mode (see "Nesting modes"), and nothing can be its own ancestor.
 - Changing an issue's type to another level is refused if its parent or any child would no
-  longer be exactly one level apart. Changing to a type on the same level is always fine.
+  longer fit the mode (strict: exactly one level apart; flexible: parent above, children below). Changing to a
+  type on the same level is always fine, and in a free scheme any type change is.
 - Renaming a level or type, and changing icon or color, is always allowed.
 - Adding a level at the very top or bottom is always allowed. Adding one in between is refused
-  while issues have parents across that gap.
-- Reordering levels, or moving a type to another level, is refused while it would break a link.
+  while issues have parents across that gap (strict schemes only: flexible and free schemes always allow it).
+- Reordering levels, or moving a type to another level, is refused while it would break a link (never in a free
+  scheme).
 - Deleting a level is refused if it is the only level, holds the default type, or any of its
   types is in use. Deleting a type is refused if it is the default or in use.
 - On the settings page a refusal shows a banner with the message and "Show me (N)", which lists
@@ -785,6 +794,43 @@ depth, or `null` for an issue with no children. `estimate` is the sum of the des
 List's Progress and estimate-sum columns use it so progress updates the moment something changes.
 The API's `rollup` stays authoritative.
 
+**Nesting modes.** Level index 0 is the top. Depth 0 is an item without a parent, so an item at depth `d` is on
+item level `d + 1`. The rules live once in `shared/hierarchy.ts` (`parentLevelAllowed`, `childTypes`, `parentTypes`,
+`defaultChildType`, `canHaveChild`, `parentRefusal`, `depthLimitRefusal`, `depthLabelAt`) and the server and the
+UI both use them.
+
+| | Strict | Flexible | Free |
+|---|---|---|---|
+| Parent allowed when | parent index = child index - 1 | parent index < child index | always |
+| Types on the top level | never have a parent | never have a parent | can have a parent |
+| Type of a child created without `typeId` | first type on the level below | first type on the nearest level below that has types | the scheme's default type |
+| Changing type | parent and children must still fit | parent and children must still fit | always allowed |
+| Adding a level in between | refused if links cross the gap | always allowed | always allowed |
+| Moving a level or type | refused if a link breaks | refused if a link breaks | always allowed |
+| Max depth | none | none | optional |
+
+In every mode a parent is in the same project, cycles are refused, and an item that is also in other projects
+can't get a parent.
+- **Max depth** (free mode only, 1 to 50): the most levels of items a tree can have, not counting the project or
+  section. 1 is a flat list; 7 allows an item with six levels below it. Creating a child, or moving an item (with
+  its subtree) under a parent, that would go deeper is refused: `That would make the tree 6 levels deep. This
+  hierarchy allows at most 5.` (`field: 'parentId'`). Moving to the top level and reordering siblings are always
+  allowed.
+- **Depth labels** (free mode only, up to 50, each 1 to 50 characters): optional names for depth 1, 2, 3 and so
+  on, such as "Phase" or "Review". An item at a labelled depth shows "Review · Task" above the summary on its
+  board card and in the details panel. Beyond the last label, in other modes, or when the schemes couldn't be
+  loaded, nothing is shown. An item follows the labels of its own scheme.
+- **Changing the mode.** Loosening (strict to flexible to free) always works. Tightening is refused with the items in
+  the way (`field: 'mode'`, `conflicts`: the children whose parent doesn't fit the new mode, from every project on
+  the scheme, archived ones included). A new or lower max depth is refused the same way (`field: 'maxDepth'`) while
+  any item is deeper. Nothing is ever detached or retyped to make a mode fit. Leaving free mode clears the max
+  depth and depth labels, and the page says so before saving.
+- **Switching a project to a scheme, or moving a subtree to a project on another scheme,** follows the target's
+  mode and max depth (the depth counts from the moved item).
+- Invariants (kept under `withHierarchyLock`): **I16** every parent link fits the mode of its project's scheme;
+  **I17** in a free scheme with a max depth, no item is below that item level; **I18** `max_depth` is null and
+  `depth_labels` is empty unless the mode is free.
+
 **Concurrency.** Every hierarchy edit, issue create, type/parent change and move runs in one
 transaction that first takes a Postgres advisory lock (`withHierarchyLock`), so checks and writes
 can't race. Status or title edits (board drags) don't take the lock.
@@ -793,10 +839,10 @@ can't race. Status or title edits (board drags) don't take the lock.
 
 | Method and path | Body | Result |
 |---|---|---|
-| `GET /api/hierarchy-schemes` | none | `{ schemes: HierarchyScheme[] }`: the default first, then by name. Each has `id`, `name`, `isDefault`, `projectCount` (archived projects count) and `levels: [{ id, name, position, types: [...] }]`. Each type has `icon`, `color`, `position`, `isDefault` and `issueCount` |
+| `GET /api/hierarchy-schemes` | none | `{ schemes: HierarchyScheme[] }`: the default first, then by name. Each has `id`, `name`, `isDefault`, `mode`, `maxDepth`, `depthLabels`, `projectCount` (archived projects count) and `levels: [{ id, name, position, types: [...] }]`. Each type has `icon`, `color`, `position`, `isDefault` and `issueCount` |
 | `GET /api/hierarchy-schemes/:id` | none | `{ scheme }` |
-| `POST /api/hierarchy-schemes` | `{ name, copyFromId? }` | `201 { scheme }`. Name 1 to 50 characters, unique (`400`, `field: 'name'`). Unknown `copyFromId` is `400` |
-| `PATCH /api/hierarchy-schemes/:id` | `{ name }` | `{ scheme }`. Renaming to its own name in another letter case is fine |
+| `POST /api/hierarchy-schemes` | `{ name, copyFromId?, mode? }` | `201 { scheme }`. Name 1 to 50 characters, unique (`400`, `field: 'name'`). Unknown `copyFromId` is `400`. `mode` (`strict`, `flexible`, `free`) applies to an empty scheme; with `copyFromId` it is `400 A copy keeps the mode of its source.` |
+| `PATCH /api/hierarchy-schemes/:id` | any of `{ name, mode, maxDepth, depthLabels }` | `{ scheme }`. `maxDepth` is null or a whole number from 1 to 50. `depthLabels` has at most 50 entries, each trimmed and 1 to 50 characters. `maxDepth` and `depthLabels` are only for free mode (`400` on that field otherwise). Tightening the mode or lowering the max depth is `400` with `conflicts`. `{}` is `400 Nothing to update`. Renaming to its own name in another letter case is fine |
 | `DELETE /api/hierarchy-schemes/:id` | none | `{ ok: true }`; `400` for the default scheme or one a project uses |
 | `POST /api/hierarchy-schemes/:id/levels` | `{ name, position }` | `201`. `position` 0 to the number of levels |
 | `PATCH /api/hierarchy-schemes/:id/levels/:levelId` | any of `{ name, position }` | `200`; `400` if it would break a link |
@@ -810,13 +856,18 @@ as unknown) gives `404 { error: 'Not found' }`.
 
 **Using the settings pages.** `/settings/hierarchy-schemes` lists the schemes (levels as "Epic > Standard > Sub-task",
 how many projects use each) with **Create scheme** ("Start from" a copy of any scheme, or empty), **Rename** and
-**Delete** (asks first; a refusal shows in the page's alert). A name opens `/settings/hierarchy-schemes/<id>`, the
+**Delete** (asks first; a refusal shows in the page's alert). The Mode column shows "Strict", "Flexible", "Free" or "Free, up to 7 levels". A name opens `/settings/hierarchy-schemes/<id>`, the
 editor of that scheme ("All schemes" goes back; `/settings/issue-hierarchy` redirects to the list). In the
 editor each level is a card with its types. Use the buttons (rename, move
 up/down, delete, add type) or drag the handles with the mouse: drag a level to reorder, drag a
 type to reorder or into another level. Buttons are the keyboard path and every move is announced
 to screen readers. "Add level" (top right) adds at the bottom; the "+" buttons between cards add
-above, between and below.
+above, between and below. Above the levels, **Nesting rules** has three radio cards (Strict, Flexible, Free, each
+with a small diagram; the arrow keys change the choice). Choosing Free shows **Max depth** and **Depth labels**
+(one input per depth, "Add depth label", and a remove button for each). **Save rules** sends only what changed;
+**Discard changes** goes back to the saved values. A refusal shows in the banner with "Show me (N)" and keeps your
+choices. In a free scheme the level cards stay (they group the types here and in the type picker) but don't show
+"Level N", and the intro says that levels don't limit nesting.
 
 **Database.** Tables `hierarchy_scheme` (`id`, `name`, `mode` enum `strict`/`flexible`/`free` default `strict`,
 `max_depth` 1 to 50 or null, `depth_labels` jsonb, `is_default`, `created_at`), `hierarchy_level` (`id`,
@@ -832,7 +883,8 @@ projects, so run `npm run db:migrate` and then restart the API.
 
 **Switching a project's scheme and moving between schemes** use one type mapping (`checkTypeMapping` in
 `server/hierarchy/schemes.ts`): every type in use must map to a type of the target scheme, and every parent link
-among the affected items must stay exactly one level apart after mapping. Otherwise nothing is written and the
+among the affected items must fit the target scheme's mode after mapping (exactly one level apart when strict, a
+level above when flexible, anything when free), and no tree may go deeper than the target's max depth. Otherwise nothing is written and the
 refusal lists the children in the way. The types are then replaced in one `UPDATE`. See `server/projects/scheme.ts`.
 
 ## Styling
@@ -901,7 +953,7 @@ const res = await api('/api/issues', { cookie })
 `BRK`, so every test starts with them; `defaultTypeIds()` returns the seeded type ids by name and
 `defaultProjectId()` the id of `BRK`, `defaultSectionId()` the id of its first section and `defaultSchemeId()` the id of the default
 hierarchy scheme (`seedDefaultProject` takes the scheme id). `createScheme` and `getHierarchy(cookie, schemeId?)` (in `tree-helpers.ts`)
-and `switchScheme` (in `project-helpers.ts`) call the schemes API; `hierarchyPath()` is the URL prefix of the default scheme's level and type routes. `server/test/project-helpers.ts` has
+and `switchScheme` (in `project-helpers.ts`) call the schemes API; `hierarchyPath()` is the URL prefix of the default scheme's level and type routes. `freeScheme(cookie, settings?)` (in `scheme-helpers.ts`) creates a free scheme (optionally with a max depth and depth labels) and `updateScheme(cookie, id, changes)` sends a `PATCH` and returns the raw response. `server/test/project-helpers.ts` has
 `addToProject`, `removeFromProject`, `setSection`, `createSection`, `updateSection` and `deleteSection`. Issues inserted directly
 (not through the API) need a `sectionId` when they have no parent. The `createIssue` and `listIssues` helpers in `server/test/tree-helpers.ts`
 use `BRK` when no `projectId` is given. `server/db/migrations.test.ts`
@@ -971,6 +1023,7 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Flexible hierarchy (phase 2): flexible and free modes.** A hierarchy scheme now has a mode, set under "Nesting rules" on its settings page: strict (the parent is exactly one level up, as before), flexible (any level above) or free (any item under any other). Free schemes can have a max depth (1 to 50 levels of items) and depth labels, shown on board cards and in the details panel as "Review · Task". Loosening is always allowed; tightening is refused with the list of items in the way. `POST` and `PATCH /api/hierarchy-schemes` accept the new settings. Existing schemes stay strict. No migration and no new dependencies. Restart the API.
 - **Flexible hierarchy (phase 1): schemes per project.** Levels and issue types now belong to a hierarchy scheme (table `hierarchy_scheme`), and each project uses one (`project.scheme_id`). Schemes are managed at `/settings/hierarchy-schemes` (create, copy, rename, delete, edit), and a project's scheme is chosen when it's created or changed from the Projects page, mapping the types in use. Moving an item to a project on another scheme also asks for a type mapping. `/api/hierarchy-schemes` replaces `/api/hierarchy`, which is removed. Migrations `0013` to `0015` turn the existing hierarchy into the scheme "Default (Jira-style)", used by every project; nothing else changes. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Projects (phase 2): sections and multi-homing.** Projects have ordered sections (table `project_section`, `issue.section_id`), managed at `/p/<KEY>/sections`. An item without a parent can be in several projects (table `issue_project`), with its own section and order in each, one key, and its sub-items alongside. Added Group by section on the board, a Projects section in the details panel, and the section and membership routes. `GET /api/issues?projectId=` now also returns items added from other projects. Swimlane headers are now rendered as text, so a user or section name can't inject HTML. Migrations `0010` to `0012` give every project an "Untitled section" and put every item without a parent in it. No new dependencies. Run `npm run db:migrate`, then restart the API.
 - **Projects (phase 1):** every issue now belongs to a project with its own key and numbering (tables `project`, `project_key_alias`, `issue_key_alias`; `issue.project_id`). Migrations `0007` to `0009` create the project Bracka (`BRK`), move every existing issue into it with its number unchanged, and replace the global number identity with a counter per project. Added the Projects page, a project switcher, board and list at `/p/<KEY>/…`, archiving, Move to another project, `/api/projects`, and `GET /api/issues/by-key/:key`. `GET` and `POST /api/issues` now require `projectId`. No new dependencies. Run `npm run db:migrate`, then restart the API.

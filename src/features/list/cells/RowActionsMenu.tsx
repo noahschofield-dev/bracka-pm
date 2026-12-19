@@ -47,7 +47,7 @@ function IssueActions({ row, store }: IssueCellProps) {
     title: stepTitle,
     onSelect: () => actions.moveStep(row.id, 'down'),
   })
-  const topLevel = row.levelIndex === 0
+  const topLevel = !row.canHaveParent
   items.push({
     id: 'move-to',
     label: 'Move to…',

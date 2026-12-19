@@ -1,9 +1,10 @@
 import { isOverdue } from '../../../shared/dates.ts'
-import type { Hierarchy, IssueType } from '../../../shared/hierarchy.ts'
+import { depthLabelAt, modeOf, type Hierarchy, type IssueType } from '../../../shared/hierarchy.ts'
 import type { Issue } from '../../../shared/issue.ts'
 import type { ProjectSection } from '../../../shared/project.ts'
 import { userInitials, type UserSummary } from '../../../shared/user.ts'
 import { formatDateOnly, formatDateOnlyLong } from '../../lib/dates'
+import { issueDepths } from '../../features/issues/issueDepth'
 import { sectionIdsByIssue } from '../../features/projects/placement'
 import { UNASSIGNED_KEY } from './assignee'
 import type { CardRecord } from './IssueCard'
@@ -26,6 +27,12 @@ export function buildCardRecords(
       hierarchy.levels.flatMap((level) => level.types.map((type) => [type.id, type] as const)),
     ),
   )
+  // Type ids are unique across schemes, so a card's labels come from its own type's scheme.
+  const labelled = (hierarchies ?? []).filter((h) => modeOf(h) === 'free' && (h.depthLabels?.length ?? 0) > 0)
+  const schemeByType = new Map<string, Hierarchy>(
+    labelled.flatMap((hierarchy) => hierarchy.levels.flatMap((level) => level.types.map((type) => [type.id, hierarchy] as const))),
+  )
+  const depths = labelled.length > 0 ? issueDepths(issues) : null
   const keysById = new Map(issues.map((i) => [i.id, i.key]))
   const usersById = new Map((users ?? []).map((u) => [u.id, u]))
   const sectionsById = new Map(project.sections.map((s) => [s.id, s]))
@@ -37,6 +44,8 @@ export function buildCardRecords(
     const assignee = i.assigneeId ? usersById.get(i.assigneeId) : undefined
     const overdue = isOverdue(i.dueDate, i.status, today)
     const section = sectionsById.get(sectionOf.get(i.id) ?? '')
+    const labelScheme = schemeByType.get(i.typeId)
+    const depthLabel = labelScheme && depths ? depthLabelAt(labelScheme, depths.get(i.id) ?? 0) : null
     return {
       id: i.id,
       code: i.key,
@@ -47,6 +56,7 @@ export function buildCardRecords(
       typeIcon: type?.icon ?? null,
       typeColor: type?.color ?? null,
       parentCode: parentKey ?? null,
+      depthLabel,
       assigneeKey: i.assigneeId ?? UNASSIGNED_KEY,
       assigneeName: i.assigneeId === null ? 'Unassigned' : (assignee?.name ?? 'Unknown user'),
       assigneeInitials: assignee ? userInitials(assignee.name, assignee.email) : null,

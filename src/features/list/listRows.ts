@@ -1,7 +1,7 @@
 // Turns the loaded issues plus the search, filters and sort into the rows the tree shows.
 // Pure and linear-ish (O(n log n)): it builds a child map once. See the List view section of the README.
 import { endOfWeekDateOnly, isOverdue } from '../../../shared/dates.ts'
-import type { Hierarchy, IssueType, IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import { canHaveChild, canHaveParentType, maxDepthOf, type Hierarchy, type IssueType, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
@@ -11,6 +11,7 @@ import {
   type IssueStatus,
 } from '../../../shared/issue.ts'
 import { compareRanks } from '../../../shared/rank.ts'
+import { issueDepths } from '../issues/issueDepth'
 import { rankIn } from '../projects/placement'
 import type { UserSummary } from '../../../shared/user.ts'
 import type { ListSortKey } from './listColumns'
@@ -32,8 +33,10 @@ export interface ListIssueRow {
   levelIndex: number | null
   /** The type's position within its level, for sorting by type. */
   typePosition?: number | null
-  /** The level below has at least one type. */
+  /** A child that fits the scheme's mode and max depth is possible (types for it exist, and the depth allows it). */
   canHaveChildren: boolean
+  /** False only for a type on the top level of a strict or flexible scheme: it never has a parent. */
+  canHaveParent: boolean
   status: IssueStatus
   assigneeId: string | null
   /** The name, 'Unassigned' or 'Unknown user'. */
@@ -222,14 +225,14 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
     }
   }
 
-  // 3. Rows for every shown issue.
+  // 3. Rows for every shown issue. Depths are only needed when a scheme has a max depth.
+  const depths = (hierarchies ?? []).some((h) => maxDepthOf(h) !== null) ? issueDepths(issues) : null
   const rowById = new Map<string, ListIssueRow>()
   for (const issue of issues) {
     if (!shown.has(issue.id)) continue
     const found = typeById.get(issue.typeId)
     const rollup = rollups.get(issue.id) ?? null
     const assignee = issue.assigneeId === null ? null : (userById.get(issue.assigneeId) ?? null)
-    const below = found ? found.hierarchy.levels[found.levelIndex + 1] : undefined
     rowById.set(issue.id, {
       kind: 'issue',
       id: issue.id,
@@ -243,7 +246,8 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
       typeColor: found?.type.color ?? null,
       levelIndex: found?.levelIndex ?? null,
       typePosition: found?.type.position ?? null,
-      canHaveChildren: !!below && below.types.length > 0,
+      canHaveChildren: found ? canHaveChild(found.hierarchy, issue.typeId, depths?.get(issue.id) ?? 0) : false,
+      canHaveParent: found ? canHaveParentType(found.hierarchy, issue.typeId) : true,
       status: issue.status,
       assigneeId: issue.assigneeId,
       assigneeName: issue.assigneeId === null ? 'Unassigned' : (assignee?.name ?? 'Unknown user'),

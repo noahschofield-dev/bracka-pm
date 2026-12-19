@@ -11,6 +11,7 @@ const base: CardRecord = {
   typeName: 'Story',
   typeIcon: 'bookmark-simple',
   typeColor: '#16a34a',
+  depthLabel: null,
   parentCode: 'BRK-3',
   assigneeKey: 'unassigned',
   assigneeName: 'Unassigned',

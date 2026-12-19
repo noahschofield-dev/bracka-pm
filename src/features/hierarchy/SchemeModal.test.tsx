@@ -24,6 +24,7 @@ describe('SchemeModal: create', () => {
       'Copy of Default scheme',
       'Copy of Phased scheme',
       'Empty (one level with the type Task)',
+      'Free nesting (one type, Task)',
     ])
     expect(source.value).toBe('sch-1')
   })

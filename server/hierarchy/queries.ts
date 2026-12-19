@@ -104,3 +104,31 @@ export async function conflictsFor(executor: Executor, where: SQL): Promise<Hier
   const [counted] = await executor.select({ count: sql<number>`count(*)::int` }).from(issue).where(where)
   return { count: counted.count, issues }
 }
+
+/** How many item levels the subtree under (and including) an issue spans: 1 for an issue without children. */
+export async function subtreeLevels(executor: Executor, id: string): Promise<number> {
+  const result = await executor.execute<{ levels: number }>(sql`
+    with recursive tree(id, depth) as (
+      select i.id, 1 from issue i where i.id = ${id}::uuid
+      union all
+      select c.id, t.depth + 1 from tree t join issue c on c.parent_id = t.id
+    ) cycle id set is_cycle using path
+    select coalesce(max(depth), 1)::int as levels from tree where not is_cycle
+  `)
+  return result.rows[0]?.levels ?? 1
+}
+
+/**
+ * A subquery (with bound values) for the ids of the issues below item level `max`, counting from the
+ * root issues that match `rootWhere` (a condition on alias `r`). Safe against parent cycles.
+ */
+export function deeperThan(rootWhere: SQL, max: number): SQL {
+  return sql`(
+    with recursive tree(id, depth) as (
+      select r.id, 1 from issue r where ${rootWhere}
+      union all
+      select c.id, t.depth + 1 from tree t join issue c on c.parent_id = t.id
+    ) cycle id set is_cycle using path
+    select id from tree where depth > ${max}::int and not is_cycle
+  )`
+}

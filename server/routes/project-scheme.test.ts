@@ -9,7 +9,7 @@ import { db } from '../db/index.ts'
 import { issue as issueTable, projectSection } from '../db/schema.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultSchemeId, resetDatabase, signUp } from '../test/helpers.ts'
 import { addToProject, archiveProject, createProject, listProjects, patchProject, switchScheme } from '../test/project-helpers.ts'
-import { addType, copyOfDefault, flatScheme, levelIds, mapByName, typeIds } from '../test/scheme-helpers.ts'
+import { addType, copyOfDefault, flatScheme, freeScheme, levelIds, mapByName, typeIds, updateScheme } from '../test/scheme-helpers.ts'
 import { createIssue, getHierarchy, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
@@ -473,4 +473,82 @@ describe('E28: switching a large project', () => {
     const wanted = new Set([t.Epic, t.Story, t['Sub-task']])
     expect(counts.every((r) => wanted.has(r.typeId))).toBe(true)
   }, 60_000)
+})
+
+describe('E26: switching to a free or flexible scheme', () => {
+  const allTo = (defaults: Hierarchy, task: string) => Object.fromEntries(Object.values(typeIds(defaults)).map((id) => [id, task]))
+
+  it('E26: to a free scheme any complete mapping works, and the parent links stay', async () => {
+    const { cookie, defaults, ops } = await setup()
+    const t = await tree(cookie, ops.id, defaults)
+    const free = await freeScheme(cookie, { name: 'Free target' })
+    const task = typeIds(await getHierarchy(cookie, free.id)).Task
+    const res = await switchScheme(cookie, ops.id, { schemeId: free.id, typeMap: allTo(defaults, task) })
+    expect(res.status).toBe(200)
+    expect((await projectOf(cookie, ops.id)).schemeId).toBe(free.id)
+    const after = await listIssues(cookie, ops.id)
+    expect(after.every((i) => i.typeId === task)).toBe(true)
+    expect(after.find((i) => i.id === t.sub.id)!.parentId).toBe(t.s2.id)
+    expect(after.find((i) => i.id === t.s1.id)!.parentId).toBe(t.epic.id)
+  })
+
+  it('E26: to a flexible scheme -> refused with conflicts only where the parent is not above', async () => {
+    const { cookie, defaults, copy, ops } = await setup()
+    const t = await tree(cookie, ops.id, defaults)
+    expect((await updateScheme(cookie, copy.id, { mode: 'flexible' })).status).toBe(200)
+    const target = await getHierarchy(cookie, copy.id)
+    // Epic -> Story: its two Story children are on the same level now. The Sub-task still sits below Story 2.
+    const typeMap = { ...mapByName(defaults, target), [typeIds(defaults).Epic]: typeIds(target).Story }
+    const before = await listIssues(cookie, ops.id)
+    const res = await switchScheme(cookie, ops.id, { schemeId: copy.id, typeMap })
+    expect(res.status).toBe(400)
+    const b = await body<ErrBody>(res)
+    expect(b.error).toContain('2 issues would no longer have a parent on a level above them. Choose other types, or remove those parent links first.')
+    expect(b.conflicts?.count).toBe(2)
+    expect(b.conflicts?.issues.map((i) => i.id).sort()).toEqual([t.s1.id, t.s2.id].sort())
+    expect(await listIssues(cookie, ops.id)).toEqual(before)
+    expect((await projectOf(cookie, ops.id)).schemeId).toBe(await defaultSchemeId())
+  })
+
+  it('E26: a mapping that skips a level works for a flexible target and is refused for a strict one', async () => {
+    const { cookie, defaults, copy, ops } = await setup()
+    const strictCopy = await copyOfDefault(cookie, 'Strict copy')
+    const epic = await createIssue(cookie, { title: 'Epic', typeId: typeIds(defaults).Epic, projectId: ops.id })
+    await createIssue(cookie, { title: 'Story', typeId: typeIds(defaults).Story, parentId: epic.id, projectId: ops.id })
+    expect((await updateScheme(cookie, copy.id, { mode: 'flexible' })).status).toBe(200)
+    const skip = (target: Hierarchy) => ({ ...mapByName(defaults, target), [typeIds(defaults).Story]: typeIds(target)['Sub-task'] })
+
+    const strictRes = await switchScheme(cookie, ops.id, { schemeId: strictCopy.id, typeMap: skip(await getHierarchy(cookie, strictCopy.id)) })
+    expect(strictRes.status).toBe(400)
+    expect((await body<ErrBody>(strictRes)).conflicts?.count).toBe(1)
+
+    const flexRes = await switchScheme(cookie, ops.id, { schemeId: copy.id, typeMap: skip(await getHierarchy(cookie, copy.id)) })
+    expect(flexRes.status).toBe(200)
+    const after = await listIssues(cookie, ops.id)
+    expect(after.find((i) => i.title === 'Story')!.parentId).toBe(epic.id)
+  })
+})
+
+describe('E27: switching to a free scheme with a max depth', () => {
+  it('E27: a tree deeper than the limit -> 400 with the deeper items as conflicts; nothing changed', async () => {
+    const { cookie, defaults, ops } = await setup()
+    const t = await tree(cookie, ops.id, defaults)
+    const free = await freeScheme(cookie, { name: 'Shallow', maxDepth: 2 })
+    const task = typeIds(await getHierarchy(cookie, free.id)).Task
+    const typeMap = Object.fromEntries(Object.values(typeIds(defaults)).map((id) => [id, task]))
+    const before = await listIssues(cookie, ops.id)
+    const res = await switchScheme(cookie, ops.id, { schemeId: free.id, typeMap })
+    expect(res.status).toBe(400)
+    const b = await body<ErrBody>(res)
+    expect(b.error).toBe(
+      `Can't switch Operations to "Shallow": 1 issue is deeper than the 2 levels "Shallow" allows. Move them up first.`,
+    )
+    expect(b.conflicts?.count).toBe(1)
+    expect(b.conflicts?.issues.map((i) => i.id)).toEqual([t.sub.id])
+    expect(await listIssues(cookie, ops.id)).toEqual(before)
+    expect((await projectOf(cookie, ops.id)).schemeId).toBe(await defaultSchemeId())
+    // A limit that fits works.
+    expect((await updateScheme(cookie, free.id, { maxDepth: 3 })).status).toBe(200)
+    expect((await switchScheme(cookie, ops.id, { schemeId: free.id, typeMap })).status).toBe(200)
+  })
 })

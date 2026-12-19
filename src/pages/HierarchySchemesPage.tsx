@@ -4,7 +4,7 @@ import { PlusIcon } from '@phosphor-icons/react'
 import PageButton from '../components/Buttons/PageButton'
 import Modal from '../components/Modal/Modal'
 import PageHeader from '../components/PageHeader/PageHeader'
-import type { HierarchyScheme } from '../../shared/hierarchy.ts'
+import { HIERARCHY_MODE_LABELS, type HierarchyScheme } from '../../shared/hierarchy.ts'
 import { deleteScheme, listSchemes } from '../features/hierarchy/api'
 import SchemeModal from '../features/hierarchy/SchemeModal'
 import './HierarchySchemesPage.scss'
@@ -16,6 +16,12 @@ type ModalState = {
 }
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+
+/** "Strict", "Flexible", "Free" or "Free, up to 7 levels". */
+const modeText = (scheme: HierarchyScheme) =>
+  scheme.mode === 'free' && scheme.maxDepth !== null
+    ? `${HIERARCHY_MODE_LABELS.free}, up to ${plural(scheme.maxDepth, 'level')}`
+    : HIERARCHY_MODE_LABELS[scheme.mode]
 
 /** /settings/hierarchy-schemes: every hierarchy scheme, with create, copy, rename and delete. */
 export default function HierarchySchemesPage() {
@@ -130,6 +136,7 @@ export default function HierarchySchemesPage() {
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Levels</th>
+                <th scope="col">Mode</th>
                 <th scope="col">Used by</th>
                 <th scope="col">Actions</th>
               </tr>
@@ -142,6 +149,7 @@ export default function HierarchySchemesPage() {
                     {scheme.isDefault && <span className="schemes-page__badge">Default</span>}
                   </td>
                   <td className="schemes-page__levels">{scheme.levels.map((level) => level.name).join(' > ')}</td>
+                  <td>{modeText(scheme)}</td>
                   <td>{plural(scheme.projectCount, 'project')}</td>
                   <td>
                     <div className="schemes-page__actions">

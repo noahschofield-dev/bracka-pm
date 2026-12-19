@@ -40,7 +40,7 @@ export const issue = pgTable(
     status: issueStatus('status').notNull().default('todo'),
     // The issue's level is its type's level.
     typeId: uuid('type_id').notNull().references(() => issueType.id, { onDelete: 'restrict' }),
-    // The parent sits on the level directly above. Null for top-level or unparented issues.
+    // The parent fits the scheme's mode (one level up when strict). Null for top-level or unparented issues.
     parentId: uuid('parent_id').references((): AnyPgColumn => issue.id, { onDelete: 'restrict' }),
     // The issue's section in its home project. Set exactly when parent_id is null (a child follows its root item).
     sectionId: uuid('section_id').references(() => projectSection.id, { onDelete: 'restrict' }),

@@ -32,7 +32,16 @@ const fixture = (): Hierarchy => ({
   ],
 })
 
-const asScheme = (h: Hierarchy): HierarchyScheme => ({ id: 'sch-1', name: 'Default scheme', isDefault: true, projectCount: 2, ...h })
+const asScheme = (h: Hierarchy): HierarchyScheme => ({
+  id: 'sch-1',
+  name: 'Default scheme',
+  isDefault: true,
+  projectCount: 2,
+  mode: 'strict',
+  maxDepth: null,
+  depthLabels: [],
+  ...h,
+})
 const renderEditor = () =>
   render(
     <MemoryRouter>

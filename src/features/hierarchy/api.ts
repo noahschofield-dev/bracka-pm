@@ -1,4 +1,4 @@
-import type { Hierarchy, HierarchyScheme, IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import type { Hierarchy, HierarchyMode, HierarchyScheme, IssueTypeIconName, SchemeUpdate } from '../../../shared/hierarchy.ts'
 import { apiRequest } from '../../lib/api'
 
 type HierarchyResponse = { hierarchy: Hierarchy }
@@ -22,8 +22,12 @@ export async function getScheme(id: string): Promise<HierarchyScheme> {
   return (await apiRequest<{ scheme: HierarchyScheme }>(base(id))).scheme
 }
 
-/** Creates a scheme: empty, or a copy of `copyFromId`. */
-export async function createScheme(input: { name: string; copyFromId?: string }): Promise<HierarchyScheme> {
+/** Creates a scheme: empty (in `mode`), or a copy of `copyFromId`. */
+export async function createScheme(input: {
+  name: string
+  copyFromId?: string
+  mode?: HierarchyMode
+}): Promise<HierarchyScheme> {
   return (
     await apiRequest<{ scheme: HierarchyScheme }>('/api/hierarchy-schemes', { method: 'POST', body: JSON.stringify(input) })
   ).scheme
@@ -31,6 +35,11 @@ export async function createScheme(input: { name: string; copyFromId?: string })
 
 export async function renameScheme(id: string, name: string): Promise<HierarchyScheme> {
   return (await apiRequest<{ scheme: HierarchyScheme }>(base(id), { method: 'PATCH', body: JSON.stringify({ name }) })).scheme
+}
+
+/** Changes the name, mode, max depth or depth labels of a scheme. Send only what changed. */
+export async function updateScheme(id: string, changes: SchemeUpdate): Promise<HierarchyScheme> {
+  return (await apiRequest<{ scheme: HierarchyScheme }>(base(id), { method: 'PATCH', body: JSON.stringify(changes) })).scheme
 }
 
 export async function deleteScheme(id: string): Promise<void> {

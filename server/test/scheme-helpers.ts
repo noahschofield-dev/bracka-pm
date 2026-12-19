@@ -1,5 +1,5 @@
 // Helpers for the hierarchy scheme tests (synthetic data only).
-import type { Hierarchy, HierarchyScheme } from '../../shared/hierarchy.ts'
+import type { Hierarchy, HierarchyScheme, SchemeUpdate } from '../../shared/hierarchy.ts'
 import { api, body } from './helpers.ts'
 import { createScheme, getHierarchy, send } from './tree-helpers.ts'
 
@@ -22,6 +22,23 @@ export async function copyOfDefault(cookie: string, name = 'Copy'): Promise<Hier
 /** An empty scheme: one level "Standard" with the type "Task". */
 export async function flatScheme(cookie: string, name = 'Flat'): Promise<HierarchyScheme> {
   return createScheme(cookie, { name })
+}
+
+/** PATCH /api/hierarchy-schemes/:id. Returns the raw response, so tests can check refusals. */
+export function updateScheme(cookie: string, id: string, changes: SchemeUpdate): Promise<Response> {
+  return api(`/api/hierarchy-schemes/${id}`, { ...send('PATCH', changes), cookie })
+}
+
+/** A free scheme: one level "Standard" with the type "Task", plus the max depth and depth labels given. */
+export async function freeScheme(
+  cookie: string,
+  settings: { name?: string; maxDepth?: number | null; depthLabels?: string[] } = {},
+): Promise<HierarchyScheme> {
+  const created = await createScheme(cookie, { name: settings.name ?? 'Free', mode: 'free' })
+  if (settings.maxDepth === undefined && settings.depthLabels === undefined) return created
+  const res = await updateScheme(cookie, created.id, { maxDepth: settings.maxDepth, depthLabels: settings.depthLabels })
+  if (res.status !== 200) throw new Error(`update scheme failed: ${res.status} ${await res.text()}`)
+  return (await body<{ scheme: HierarchyScheme }>(res)).scheme
 }
 
 /** Adds a type to a level of a scheme and returns the scheme's new hierarchy. */

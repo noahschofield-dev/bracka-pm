@@ -19,6 +19,8 @@ export interface CardRecord {
   typeColor: string | null
   /** The parent's key (e.g. BRK-3), or null when the issue has no parent. */
   parentCode: string | null
+  /** The label of the card's depth in a free scheme (e.g. "Review"), or null. */
+  depthLabel: string | null
   /** The assignee's user id, or 'unassigned'. Swimlanes group on this. */
   assigneeKey: string
   /** The assignee's name, "Unassigned", or "Unknown user". */
@@ -47,11 +49,16 @@ export default function IssueCard(card: CardRecord) {
           {card.parentCode}
         </div>
       )}
+      {card.depthLabel && (
+        <div className="issue-card__depth">
+          {card.typeName ? `${card.depthLabel} · ${card.typeName}` : card.depthLabel}
+        </div>
+      )}
       <div className="issue-card__title">{card.title}</div>
       <div className="issue-card__footer">
         <span className="issue-card__meta">
           {card.typeIcon && card.typeColor && (
-            <IssueTypeIcon icon={card.typeIcon} color={card.typeColor} label={card.typeName ?? undefined} />
+            <IssueTypeIcon icon={card.typeIcon} color={card.typeColor} label={card.depthLabel ? undefined : (card.typeName ?? undefined)} />
           )}
           <span className="issue-card__key">{card.code}</span>
           <PriorityIcon priority={card.priority} label={`${ISSUE_PRIORITY_LABELS[card.priority]} priority`} />

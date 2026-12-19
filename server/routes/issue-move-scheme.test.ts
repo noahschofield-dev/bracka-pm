@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { MoveToProjectResult } from '../../shared/issue.ts'
 import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { addToProject, createProject, switchScheme } from '../test/project-helpers.ts'
-import { copyOfDefault, flatScheme, mapByName, typeIds } from '../test/scheme-helpers.ts'
+import { copyOfDefault, flatScheme, freeScheme, mapByName, typeIds } from '../test/scheme-helpers.ts'
 import { createIssue, getHierarchy, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
 beforeEach(resetDatabase)
@@ -255,3 +255,42 @@ async function defaultSchemeIdForTest(): Promise<string> {
   const { defaultSchemeId } = await import('../test/helpers.ts')
   return defaultSchemeId()
 }
+
+describe('E27: moving a subtree to a free scheme with a max depth', () => {
+  async function freeTarget(cookie: string, maxDepth: number) {
+    const free = await freeScheme(cookie, { name: `Free ${maxDepth}`, maxDepth })
+    const project = await createProject(cookie, { name: `Free project ${maxDepth}`, key: `FP${maxDepth}`, schemeId: free.id })
+    return { free, project, task: typeIds(await getHierarchy(cookie, free.id)).Task }
+  }
+
+  it('E27: a subtree deeper than the limit -> 400 with the deeper items as conflicts; nothing moved', async () => {
+    const { cookie, defaults, epic, sub } = await setup()
+    const { project, task } = await freeTarget(cookie, 2)
+    const typeMap = Object.fromEntries(Object.values(typeIds(defaults)).map((id) => [id, task]))
+    const res = await moveTo(cookie, epic.id, { projectId: project.id, typeMap })
+    expect(res.status).toBe(400)
+    const b = await body<ErrBody>(res)
+    expect(b.error).toBe(`Can't move BRK-1 to Free project 2: 1 issue is deeper than the 2 levels "Free 2" allows. Move them up first.`)
+    expect(b.conflicts?.issues.map((i) => i.id)).toEqual([sub.id])
+    expect(await listIssues(cookie, project.id)).toHaveLength(0)
+    expect(await listIssues(cookie)).toHaveLength(3)
+  })
+
+  it('E27: depth counts from the moved item, so a deep item can move when its own subtree fits', async () => {
+    const { cookie, defaults, story, sub } = await setup()
+    const { project, task } = await freeTarget(cookie, 2)
+    const typeMap = Object.fromEntries(Object.values(typeIds(defaults)).map((id) => [id, task]))
+    const res = await moveTo(cookie, story.id, { projectId: project.id, typeMap, detach: true })
+    expect(res.status).toBe(200)
+    const moved = await listIssues(cookie, project.id)
+    expect(moved.map((i) => i.id).sort()).toEqual([story.id, sub.id].sort())
+    expect(moved.find((i) => i.id === story.id)!.parentId).toBeNull()
+  })
+
+  it('E27: a limit that equals the subtree depth -> 200', async () => {
+    const { cookie, defaults, epic } = await setup()
+    const { project, task } = await freeTarget(cookie, 3)
+    const typeMap = Object.fromEntries(Object.values(typeIds(defaults)).map((id) => [id, task]))
+    expect((await moveTo(cookie, epic.id, { projectId: project.id, typeMap })).status).toBe(200)
+  })
+})

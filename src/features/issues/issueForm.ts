@@ -1,7 +1,15 @@
 // Pure helpers shared by the create dialog and the details panel.
 import { ESTIMATE_MAX, type Issue } from '../../../shared/issue.ts'
-import { findType, typesOnLevelAbove, type Hierarchy, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
+import {
+  depthLimitRefusal,
+  findType,
+  maxDepthOf,
+  parentTypes,
+  type Hierarchy,
+  type IssueTypeIconName,
+} from '../../../shared/hierarchy.ts'
 import { compareRanks } from '../../../shared/rank.ts'
+import { issueDepths, subtreeOf } from './issueDepth'
 
 /** Which control a server `field` belongs to, for error messages. */
 export const ISSUE_FIELD_LABELS: Record<string, string> = {
@@ -36,14 +44,30 @@ export interface ParentOption {
 }
 
 /**
- * Issues whose type is on the level directly above `typeId`, newest first. Only issues whose home is
- * `projectId` count: a project also lists other projects' items, which can't be parents here.
+ * Issues whose type can be a parent of `typeId` in the scheme's mode, newest first. Only issues whose
+ * home is `projectId` count: a project also lists other projects' items, which can't be parents here.
+ * With `issueId` (an existing issue), the issue itself and its descendants are left out, and so are
+ * parents that would make the tree deeper than the max depth. The issue's current parent stays.
  */
-export function parentOptions(issues: Issue[], hierarchy: Hierarchy, typeId: string, projectId: string): ParentOption[] {
-  const allowed = new Set(typesOnLevelAbove(hierarchy, typeId).map((t) => t.id))
+export function parentOptions(
+  issues: Issue[],
+  hierarchy: Hierarchy,
+  typeId: string,
+  projectId: string,
+  issueId?: string,
+): ParentOption[] {
+  const allowed = new Set(parentTypes(hierarchy, typeId).map((t) => t.id))
   if (allowed.size === 0) return []
+  const subject = issueId === undefined ? null : subtreeOf(issues, issueId)
+  const excluded = subject?.ids ?? new Set<string>()
+  const depths = maxDepthOf(hierarchy) === null ? null : issueDepths(issues)
+  const currentParentId = issueId === undefined ? null : (issues.find((i) => i.id === issueId)?.parentId ?? null)
+  const fitsDepth = (i: Issue) =>
+    depths === null ||
+    i.id === currentParentId ||
+    depthLimitRefusal(hierarchy, (depths.get(i.id) ?? 0) + 1 + (subject?.levels ?? 1)) === null
   return issues
-    .filter((i) => i.projectId === projectId && allowed.has(i.typeId))
+    .filter((i) => i.projectId === projectId && allowed.has(i.typeId) && !excluded.has(i.id) && fitsDepth(i))
     .sort((a, b) => b.number - a.number)
     .flatMap((i) => {
       const type = findType(hierarchy, i.typeId)?.type

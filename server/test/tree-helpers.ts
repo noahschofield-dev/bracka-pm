@@ -1,5 +1,5 @@
 // Small helpers for the hierarchy and tree tests (synthetic data only).
-import type { Hierarchy, HierarchyScheme } from '../../shared/hierarchy.ts'
+import type { Hierarchy, HierarchyMode, HierarchyScheme } from '../../shared/hierarchy.ts'
 import type { Issue, NewIssue } from '../../shared/issue.ts'
 import { api, body, defaultProjectId, defaultSchemeId } from './helpers.ts'
 
@@ -21,7 +21,7 @@ export async function getHierarchy(cookie: string, schemeId?: string): Promise<H
 }
 
 /** POST /api/hierarchy-schemes: creates a scheme (empty, or a copy with `copyFromId`). */
-export async function createScheme(cookie: string, payload: { name: string; copyFromId?: string }): Promise<HierarchyScheme> {
+export async function createScheme(cookie: string, payload: { name: string; copyFromId?: string; mode?: HierarchyMode }): Promise<HierarchyScheme> {
   const res = await api('/api/hierarchy-schemes', { ...send('POST', payload), cookie })
   if (res.status !== 201) throw new Error(`create scheme failed: ${res.status} ${await res.text()}`)
   return (await body<{ scheme: HierarchyScheme }>(res)).scheme
