@@ -1,4 +1,4 @@
-import type { StatusCategory, Workflow } from '../../../shared/workflow.ts'
+import type { StatusCategory, StatusTransition, Workflow } from '../../../shared/workflow.ts'
 import { apiRequest } from '../../lib/api'
 
 type WorkflowResponse = { workflow: Workflow }
@@ -48,3 +48,7 @@ export const deleteStatus = (workflowId: string, statusId: string, replaceWith?:
     `${base(workflowId)}/statuses/${statusId}${replaceWith ? `?replaceWith=${encodeURIComponent(replaceWith)}` : ''}`,
     'DELETE',
   )
+
+/** Replaces the whole list of allowed moves and turns the rule on or off. */
+export const setTransitions = (workflowId: string, input: { enforce: boolean; transitions: StatusTransition[] }) =>
+  send(`${base(workflowId)}/transitions`, 'PUT', input)

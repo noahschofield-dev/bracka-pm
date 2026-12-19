@@ -150,6 +150,30 @@
       border-color: $color-primary;
     }
   }
+
+  // Columns a dragged card can't be dropped in (set by KanbanBoard.tsx while dragging). Dimmed, and the
+  // header says so too, so it isn't shown by dimming alone.
+  .e-kanban .e-kanban-content .e-content-row .e-content-cells.is-drop-refused {
+    opacity: 0.45;
+
+    .e-target-dragged-clone,
+    .e-target-dropped-clone {
+      display: none;
+    }
+  }
+
+  .e-kanban .e-kanban-header .e-header-cells.is-drop-refused {
+    opacity: 0.6;
+
+    .e-header-wrap::after {
+      content: 'Not allowed';
+      display: block;
+      margin-top: $space-1;
+      font-size: 0.6875rem;
+      font-weight: 600;
+      color: $color-error;
+    }
+  }
 }
 
 // The card being dragged is a clone appended to <body>, outside .kanban-board.

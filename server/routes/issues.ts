@@ -55,6 +55,7 @@ import { addToProject, removeFromProject, setSection } from '../projects/placeme
 import { findIssueByKey, getExtraProjects, getProjectKeys } from '../projects/queries.ts'
 import { allocateNumbers, assertIssuesWritable, assertProjectActive, moveSubtreeToProject } from '../projects/rules.ts'
 import { firstSectionId } from '../projects/sections.ts'
+import { assertTransitionsAllowed } from '../workflows/transitions.ts'
 import { completedAtFor, getStatusCategories, resolveStatus } from '../workflows/workflows.ts'
 
 const userIdSchema = z.string('Invalid user id').trim().min(1, 'Invalid user id').max(255, 'Invalid user id')
@@ -387,6 +388,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
               'statusId',
             )
           }
+          await assertTransitionsAllowed(tx, status, ids)
           statusSet = { statusId: status.id, completedAt: completedAtFor(status.category) }
         }
 
@@ -449,6 +451,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
         let statusSet = {}
         if (columns.statusId !== undefined) {
           const status = await resolveStatus(tx, current.projectId, columns.statusId)
+          await assertTransitionsAllowed(tx, status, [id])
           statusSet = { statusId: status.id, completedAt: completedAtFor(status.category) }
         }
         if (typeof columns.assigneeId === 'string') await assertUserExists(tx, columns.assigneeId, 'assigneeId')

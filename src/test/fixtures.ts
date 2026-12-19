@@ -100,6 +100,22 @@ export const workflow: Workflow = {
     { id: 'st-progress', name: 'In progress', category: 'in_progress', color: '#2563eb', position: 1, issueCount: 0 },
     { id: 'st-done', name: 'Done', category: 'done', color: '#16a34a', position: 2, issueCount: 0 },
   ],
+  enforceTransitions: false,
+  transitions: [],
+}
+
+/**
+ * The same workflow and ids as `workflow`, with the rule on. Allowed: To do to In progress, In progress to
+ * To do, and In progress to Done. Everything else is refused (for example To do to Done).
+ */
+export const strictWorkflow: Workflow = {
+  ...workflow,
+  enforceTransitions: true,
+  transitions: [
+    { fromId: 'st-todo', toId: 'st-progress' },
+    { fromId: 'st-progress', toId: 'st-todo' },
+    { fromId: 'st-progress', toId: 'st-done' },
+  ],
 }
 
 /** A second synthetic workflow with other names: Draft (to do), In review (in progress), Published (done). */
@@ -113,6 +129,8 @@ export const otherWorkflow: Workflow = {
     { id: 'st2-review', name: 'In review', category: 'in_progress', color: '#d97706', position: 1, issueCount: 0 },
     { id: 'st2-published', name: 'Published', category: 'done', color: '#0284c7', position: 2, issueCount: 0 },
   ],
+  enforceTransitions: false,
+  transitions: [],
 }
 
 export const ada: UserSummary = { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' }

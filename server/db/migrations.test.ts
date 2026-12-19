@@ -746,3 +746,47 @@ describe('migrations 0019 to 0021 (workflows)', () => {
     expect((await c.query(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'issue' AND column_name = 'status'`)).rows[0].n).toBe(1)
   }, 60_000)
 })
+
+describe('migration 0022 (workflow transitions)', () => {
+  const tags = journal.entries.map((e) => e.tag)
+
+  it('the journal lists 0022 (generated) after 0021', () => {
+    expect(tags[22]).toMatch(/^0022_/)
+  })
+
+  it('E1: workflows, statuses and issues exist -> every workflow has the rule off and no transitions; every other value is unchanged', async () => {
+    const c = await reset()
+    await applyRange(c, 0, 22)
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const section = (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [brk])).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    const wf = (await c.query(`SELECT id FROM workflow WHERE is_default`)).rows[0].id as string
+    const extra = (await c.query(`INSERT INTO workflow (name) VALUES ('Second') RETURNING id`)).rows[0].id as string
+    await c.query(`INSERT INTO workflow_status (workflow_id, name, category, color, position) VALUES ($1,'Open','todo','#000000',0), ($1,'Closed','done','#111111',1)`, [extra])
+    const todo = (await c.query(`SELECT id FROM workflow_status WHERE workflow_id = $1 AND category = 'todo'`, [wf])).rows[0].id as string
+    const done = (await c.query(`SELECT id FROM workflow_status WHERE workflow_id = $1 AND category = 'done'`, [wf])).rows[0].id as string
+    await c.query(
+      `INSERT INTO issue (project_id, number, title, type_id, rank, section_id, status_id, completed_at) VALUES
+        ($1,1,'One',$2,'a1',$3,$4,null), ($1,2,'Two',$2,'a2',$3,$5,now())`,
+      [brk, typeId, section, todo, done],
+    )
+    const snapshot = async () => ({
+      workflows: (await c.query(`SELECT to_jsonb(t) - 'enforce_transitions' AS row FROM workflow t ORDER BY name`)).rows.map((r) => r.row),
+      statuses: (await c.query(`SELECT to_jsonb(t) AS row FROM workflow_status t ORDER BY workflow_id, position`)).rows.map((r) => r.row),
+      issues: (await c.query(`SELECT to_jsonb(t) AS row FROM issue t ORDER BY number`)).rows.map((r) => r.row),
+      projects: (await c.query(`SELECT to_jsonb(t) AS row FROM project t ORDER BY key`)).rows.map((r) => r.row),
+    })
+    const before = await snapshot()
+    await applyRange(c, 22, journal.entries.length)
+    expect(await snapshot()).toEqual(before)
+    const flags = (await c.query(`SELECT enforce_transitions FROM workflow`)).rows
+    expect(flags).toHaveLength(2)
+    expect(flags.every((r) => r.enforce_transitions === false)).toBe(true)
+    expect((await c.query(`SELECT count(*)::int AS n FROM workflow_transition`)).rows[0].n).toBe(0)
+  }, 60_000)
+
+  it('the migration only adds (no DROP, DELETE, UPDATE or TRUNCATE)', () => {
+    const sql = statements(tags[22]).join('\n')
+    expect(sql.replace(/ON (DELETE|UPDATE) (cascade|no action)/gi, '')).not.toMatch(/DROP|DELETE|UPDATE|TRUNCATE|INSERT/i)
+  })
+})

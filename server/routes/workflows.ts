@@ -4,6 +4,7 @@ import { STATUS_CATEGORIES, WORKFLOW_NAME_MAX } from '../../shared/workflow.ts'
 import { db } from '../db/index.ts'
 import { HierarchyRuleError, ruleErrorResponse, validationErrorResponse, withHierarchyLock } from '../hierarchy/rules.ts'
 import { requireAuth, type AuthEnv } from '../middleware/requireAuth.ts'
+import { setTransitions } from '../workflows/transitions.ts'
 import {
   createStatus,
   createWorkflow,
@@ -35,6 +36,17 @@ const updateStatusBody = z
   .object({ name, category, color, position })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Nothing to update')
+
+const transitionsBody = z.object({
+  enforce: z.boolean('enforce must be true or false'),
+  transitions: z
+    .array(
+      z
+        .object({ fromId: z.uuid('Invalid status id'), toId: z.uuid('Invalid status id') })
+        .refine((pair) => pair.fromId !== pair.toId, 'A transition needs two different statuses.'),
+      'transitions must be a list',
+    ),
+})
 
 const notFound = () => new HierarchyRuleError('Not found', { status: 404 })
 
@@ -107,6 +119,22 @@ export const workflowsRoutes = new Hono<AuthEnv>()
         return requireWorkflow(tx, id)
       })
       return c.json({ workflow: updated }, 201)
+    } catch (err) {
+      return ruleErrorResponse(c, err)
+    }
+  })
+
+  // Replaces the whole list of allowed moves and turns the rule on or off. The list is kept while it's off.
+  .put('/:id/transitions', async (c) => {
+    try {
+      const id = pathId(c.req.param('id'))
+      const parsed = transitionsBody.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return validationErrorResponse(c, parsed.error)
+      const updated = await withHierarchyLock(async (tx) => {
+        await setTransitions(tx, await requireWorkflow(tx, id), parsed.data)
+        return requireWorkflow(tx, id)
+      })
+      return c.json({ workflow: updated })
     } catch (err) {
       return ruleErrorResponse(c, err)
     }

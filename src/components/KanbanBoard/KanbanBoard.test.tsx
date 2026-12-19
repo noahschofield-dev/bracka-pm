@@ -1,7 +1,7 @@
 import { render, waitFor } from '@testing-library/react'
 import { forwardRef, useImperativeHandle, useRef, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeIssue, otherWorkflow, project, workflow } from '../../test/fixtures'
+import { makeIssue, otherWorkflow, project, strictWorkflow, workflow } from '../../test/fixtures'
 import type { Workflow } from '../../../shared/workflow.ts'
 import KanbanBoard from './KanbanBoard'
 
@@ -297,5 +297,169 @@ describe('E48: accessible names set in dataBound', () => {
     board().dataBound()
     expect(root.querySelector('th')?.textContent).toBe('<b>x</b>')
     expect(root.querySelector('th b')).toBeNull()
+  })
+})
+
+describe('transitions: marking refused columns (E20 to E23)', () => {
+  const REFUSED = 'is-drop-refused'
+  const strictOther: Workflow = {
+    ...otherWorkflow,
+    name: 'Content',
+    enforceTransitions: true,
+    transitions: [
+      { fromId: 'st2-draft', toId: 'st2-review' },
+      { fromId: 'st2-review', toId: 'st2-published' },
+    ],
+  }
+  const dragStart = (data: Record<string, unknown>[]) => {
+    const args = { data, cancel: false }
+    board().dragStart(args as never)
+    return args
+  }
+  /** Header cells, column cells of a plain row, a swimlane row, and a card: all carry data-key. */
+  function fillBoard(root: HTMLElement) {
+    const keys = ['st-todo', 'st-progress', 'st-done']
+    root.innerHTML = `
+      <table><thead><tr>${keys.map((k) => `<th class="e-header-cells" data-key="${k}">${k}</th>`).join('')}</tr></thead>
+      <tbody>
+        <tr class="e-content-row e-swimlane-row"><td class="e-content-cells" data-key="st-done">lane</td></tr>
+        <tr class="e-content-row">${keys.map((k) => `<td class="e-content-cells" data-key="${k}"><div class="e-card" data-key="${k}"></div></td>`).join('')}</tr>
+      </tbody></table>`
+  }
+  const marked = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll(`.${REFUSED}`)).map((el) => `${el.tagName.toLowerCase()}.${el.getAttribute('data-key')}`)
+  const plain = makeIssue({ id: 'a', key: 'BRK-1', title: 'A' })
+  const mid = makeIssue({ id: 'm', key: 'BRK-5', title: 'M', statusId: 'st-progress', statusCategory: 'in_progress' })
+
+  it('E20: dragging a card marks only the refused columns, in the header and the column cells, and not cards or lanes', () => {
+    const { getByTestId } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [plain] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    dragStart([{ id: 'a', columnId: 'st-todo' }])
+    expect(marked(root).sort()).toEqual(['td.st-done', 'th.st-done'])
+    // Not the lane cell, not the card.
+    expect(root.querySelector('.e-swimlane-row .e-content-cells')).not.toHaveClass(REFUSED)
+    expect(root.querySelector('.e-card[data-key="st-done"]')).not.toHaveClass(REFUSED)
+  })
+
+  it('E20: the card\'s own column is never marked, and allowed columns are not', () => {
+    const { getByTestId } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [mid] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    dragStart([{ id: 'm', columnId: 'st-progress' }])
+    expect(marked(root)).toEqual([])
+    // A card in Done has no way out in the strict fixture: To do and In progress are both marked, Done is its own.
+    const doneCard = makeIssue({ id: 'd', key: 'BRK-6', title: 'D', statusId: 'st-done', statusCategory: 'done' })
+    const second = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [doneCard] })
+    const root2 = second.getAllByTestId('board').at(-1)!
+    fillBoard(root2)
+    dragStart([{ id: 'd', columnId: 'st-done' }])
+    expect(marked(root2).sort()).toEqual(['td.st-progress', 'td.st-todo', 'th.st-progress', 'th.st-todo'])
+  })
+
+  it('E20: the marks go after a drop, after a refused drop and after Escape (a drag stop with no data)', () => {
+    const { getByTestId } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [plain] })
+    const root = getByTestId('board')
+    for (const data of [[{ id: 'a', columnId: 'st-progress' }], [{ id: 'a', columnId: 'st-done' }], []]) {
+      fillBoard(root)
+      dragStart([{ id: 'a', columnId: 'st-todo' }])
+      expect(marked(root).length).toBeGreaterThan(0)
+      dragStop(data)
+      expect(marked(root)).toEqual([])
+    }
+  })
+
+  it('E20: a stale mark from an earlier drag is cleared when the next drag starts', () => {
+    const { getByTestId } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [plain, mid] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    dragStart([{ id: 'a', columnId: 'st-todo' }])
+    expect(marked(root)).toHaveLength(2)
+    dragStart([{ id: 'm', columnId: 'st-progress' }])
+    expect(marked(root)).toEqual([])
+  })
+
+  it('E22: with the rule off nothing is marked', () => {
+    const { getByTestId } = setup({ issues: [plain, done] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    dragStart([{ id: 'a', columnId: 'st-todo' }])
+    expect(marked(root)).toEqual([])
+  })
+
+  it('E20: no marking happens through React state: dragging does not re-render or rebuild the board', () => {
+    const { getByTestId } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [plain] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    const mounts = captured.mounts
+    const refreshes = captured.refreshes
+    dragStart([{ id: 'a', columnId: 'st-todo' }])
+    expect(captured.mounts).toBe(mounts)
+    expect(captured.refreshes).toBe(refreshes)
+  })
+
+  it('E20: dragStart tolerates a drag with no data and a card that is not among the issues', () => {
+    const { getByTestId } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [plain] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    expect(() => dragStart([])).not.toThrow()
+    expect(() => dragStart([{ id: 'nope', columnId: 'st-todo' }])).not.toThrow()
+    expect(marked(root)).toEqual([])
+  })
+
+  it('E21: dropping on a refused column cancels the card and reports the move, and sends nothing', () => {
+    const { onMoveIssue, onMoveRefused } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [plain] })
+    const args = dragStop([{ id: 'a', columnId: 'st-done' }])
+    expect(args.cancel).toBe(true)
+    expect(onMoveRefused).toHaveBeenCalledWith('a', 'st-done')
+    board().actionComplete({ requestType: 'cardChanged', changedRecords: [] } as never)
+    expect(onMoveIssue).not.toHaveBeenCalled()
+  })
+
+  it('E22: dropping on an allowed column is saved as today', () => {
+    const { onMoveIssue, onMoveRefused } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow], issues: [plain] })
+    expect(dragStop([{ id: 'a', columnId: 'st-progress' }]).cancel).toBe(false)
+    board().actionComplete({ requestType: 'cardChanged', changedRecords: [{ id: 'a', columnId: 'st-progress' }] } as never)
+    expect(onMoveIssue).toHaveBeenCalledWith('a', 'st-progress')
+    expect(onMoveRefused).not.toHaveBeenCalled()
+  })
+
+  it('E23: a card of another workflow is marked by its own workflow\'s rule', () => {
+    const draft = makeIssue({ id: 'f', key: 'HR-3', title: 'F', statusId: 'st2-draft', statusCategory: 'todo' })
+    const { getByTestId } = setup({ workflows: [workflow, strictOther], issues: [draft] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    dragStart([{ id: 'f', columnId: 'st-todo' }])
+    // Draft -> Review (In progress column) is allowed; Draft -> Published (Done column) is not.
+    expect(marked(root).sort()).toEqual(['td.st-done', 'th.st-done'])
+  })
+
+  it('E23: the board\'s own rule does not mark columns for a foreign card whose workflow has the rule off', () => {
+    const draft = makeIssue({ id: 'f', key: 'HR-3', title: 'F', statusId: 'st2-draft', statusCategory: 'todo' })
+    const { getByTestId } = setup({ workflow: strictWorkflow, workflows: [strictWorkflow, otherWorkflow], issues: [draft] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    dragStart([{ id: 'f', columnId: 'st-todo' }])
+    expect(marked(root)).toEqual([])
+  })
+
+  it('E23: a column where the card\'s workflow has no matching status is marked too, and the drop is refused', () => {
+    const noProgress: Workflow = { ...otherWorkflow, statuses: otherWorkflow.statuses.filter((s) => s.category !== 'in_progress') }
+    const stuck = makeIssue({ id: 's', key: 'HR-9', statusId: 'st2-published', statusCategory: 'done' })
+    const { getByTestId, onMoveRefused } = setup({ issues: [stuck], workflows: [workflow, noProgress] })
+    const root = getByTestId('board')
+    fillBoard(root)
+    dragStart([{ id: 's', columnId: 'st-done' }])
+    expect(marked(root).sort()).toEqual(['td.st-progress', 'th.st-progress'])
+    expect(dragStop([{ id: 's', columnId: 'st-progress' }]).cancel).toBe(true)
+    expect(onMoveRefused).toHaveBeenCalledWith('s', 'st-progress')
+  })
+
+  it('E23: the drop of a foreign card on a column its workflow refuses is cancelled and reported', () => {
+    const draft = makeIssue({ id: 'f', key: 'HR-3', title: 'F', statusId: 'st2-draft', statusCategory: 'todo' })
+    const { onMoveIssue, onMoveRefused } = setup({ workflows: [workflow, strictOther], issues: [draft] })
+    expect(dragStop([{ id: 'f', columnId: 'st-done' }]).cancel).toBe(true)
+    expect(onMoveRefused).toHaveBeenCalledWith('f', 'st-done')
+    expect(onMoveIssue).not.toHaveBeenCalled()
   })
 })

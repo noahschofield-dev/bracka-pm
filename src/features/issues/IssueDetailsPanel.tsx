@@ -14,7 +14,7 @@ import {
 } from '../../../shared/issue.ts'
 import type { Project } from '../../../shared/project.ts'
 import type { UserSummary } from '../../../shared/user.ts'
-import { STATUS_CATEGORY_LABELS, type Workflow } from '../../../shared/workflow.ts'
+import { allowedStatuses, STATUS_CATEGORY_LABELS, type Workflow } from '../../../shared/workflow.ts'
 import { StatusDot } from '../workflows/StatusBadge'
 import { workflowOfStatus } from '../workflows/workflows'
 import ChildIssues from './ChildIssues'
@@ -192,10 +192,12 @@ export default function IssueDetailsPanel({
   // The right parent choices aren't loaded for an item whose home is another project.
   const foreign = !!issue && !!placement && issue.projectId !== placement.currentProject.id
 
-  // The statuses to choose from are those of the issue's own workflow, which may not be the open project's.
+  // The statuses to choose from are those of the issue's own workflow (which may not be the open project's)
+  // that its transitions allow from the current status, the current status included.
   const statusChoices = useMemo(() => {
     const own = issue ? workflowOfStatus(workflows, issue.statusId) : null
-    return own?.statuses.map((status) => ({ value: status.id, label: status.name, icon: <StatusDot color={status.color} /> })) ?? null
+    if (!own || !issue) return null
+    return allowedStatuses(own, [issue.statusId]).map((status) => ({ value: status.id, label: status.name, icon: <StatusDot color={status.color} /> }))
   }, [workflows, issue])
 
   const peopleReady = users !== null
@@ -257,13 +259,18 @@ export default function IssueDetailsPanel({
               'statusId',
               'Status',
               statusChoices ? (
-                <OptionSelect
-                  id="issue-details-status"
-                  options={statusChoices}
-                  value={issue.statusId}
-                  onChange={(statusId) => saveQuietly('statusId', { statusId })}
-                  disabled={readOnly || saving.statusId}
-                />
+                <>
+                  <OptionSelect
+                    id="issue-details-status"
+                    options={statusChoices}
+                    value={issue.statusId}
+                    onChange={(statusId) => saveQuietly('statusId', { statusId })}
+                    disabled={readOnly || saving.statusId}
+                  />
+                  {!readOnly && statusChoices.length === 1 && (
+                    <p className="issue-details__muted">This workflow doesn&apos;t allow moving on from this status.</p>
+                  )}
+                </>
               ) : (
                 <>
                   <span id="issue-details-status">{STATUS_CATEGORY_LABELS[issue.statusCategory]}</span>

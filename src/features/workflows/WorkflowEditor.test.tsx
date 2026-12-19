@@ -28,6 +28,8 @@ const fixture = (): Workflow => ({
     status('s-prog', 'In progress', 'in_progress', 2),
     status('s-done', 'Done', 'done', 3, 5),
   ],
+  enforceTransitions: false,
+  transitions: [],
 })
 
 async function renderLoaded() {
@@ -266,5 +268,97 @@ describe('load failure', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Server is down')
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     await screen.findByRole('list', { name: 'Statuses' })
+  })
+})
+
+describe('Transitions section', () => {
+  const pair = (fromId: string, toId: string) => ({ fromId, toId })
+  const enforced = (transitions: Workflow['transitions']): Workflow => ({ ...fixture(), enforceTransitions: true, transitions })
+  const section = () => screen.getByRole('region', { name: 'Transitions' })
+
+  it('the rule off -> the heading, "Items can move from any status to any other." and no list of blocked statuses', async () => {
+    await renderLoaded()
+    expect(screen.getByRole('heading', { level: 2, name: 'Transitions' })).toBeInTheDocument()
+    expect(within(section()).getByText('Items can move from any status to any other.')).toBeInTheDocument()
+    expect(within(section()).queryByText(/Items can't move to or from/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit transitions' })).toBeEnabled()
+  })
+
+  it('the rule on -> "Only the ticked transitions are allowed: N of M."', async () => {
+    vi.mocked(api.getWorkflow).mockResolvedValue(
+      enforced([pair('s-todo', 's-review'), pair('s-review', 's-prog'), pair('s-prog', 's-done'), pair('s-done', 's-todo')]),
+    )
+    await renderLoaded()
+    // Four statuses give 12 possible moves.
+    expect(within(section()).getByText('Only the ticked transitions are allowed: 4 of 12.')).toBeInTheDocument()
+    expect(within(section()).queryByText(/Items can't move to or from/)).not.toBeInTheDocument()
+  })
+
+  it('E33: statuses without any transition in or out are named while the rule is on', async () => {
+    vi.mocked(api.getWorkflow).mockResolvedValue(enforced([pair('s-todo', 's-done')]))
+    await renderLoaded()
+    expect(within(section()).getByText("Items can't move to or from In review, In progress until you allow a transition.")).toBeInTheDocument()
+  })
+
+  it('E33: not shown while the rule is off, even with an empty list', async () => {
+    vi.mocked(api.getWorkflow).mockResolvedValue({ ...fixture(), transitions: [] })
+    await renderLoaded()
+    expect(within(section()).queryByText(/Items can't move to or from/)).not.toBeInTheDocument()
+  })
+
+  it('E33: an empty list with the rule on names every status', async () => {
+    vi.mocked(api.getWorkflow).mockResolvedValue(enforced([]))
+    await renderLoaded()
+    expect(within(section()).getByText("Items can't move to or from To do, In review, In progress, Done until you allow a transition.")).toBeInTheDocument()
+  })
+
+  it('opens the dialog for this workflow, saves, closes it, updates the sentence, announces it and returns focus to the button', async () => {
+    const user = await renderLoaded()
+    const saved = enforced([pair('s-todo', 's-done')])
+    vi.mocked(api.setTransitions).mockResolvedValue(saved)
+    const button = screen.getByRole('button', { name: 'Edit transitions' })
+    await user.click(button)
+    const dialog = await screen.findByRole('dialog', { name: 'Transitions of Delivery' })
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Only allow the transitions ticked below' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Clear all' }))
+    await user.click(within(dialog).getByRole('checkbox', { name: 'From To do to Done' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(api.setTransitions).toHaveBeenCalledWith('wf-1', { enforce: true, transitions: [pair('s-todo', 's-done')] })
+    await waitFor(() => expect(screen.getByText('Saved the transitions.')).toBeInTheDocument())
+    expect(dialog).toHaveAttribute('aria-hidden', 'true')
+    expect(within(section()).getByText('Only the ticked transitions are allowed: 1 of 12.')).toBeInTheDocument()
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it('E32: a status was deleted elsewhere -> the dialog closes, the page shows the message and the current statuses', async () => {
+    const user = await renderLoaded()
+    vi.mocked(api.setTransitions).mockRejectedValue(
+      new ApiError('The statuses of this workflow have changed. Check the transitions and try again.', 400, { field: 'transitions' }),
+    )
+    const reloaded: Workflow = { ...fixture(), statuses: fixture().statuses.filter((s) => s.id !== 's-prog') }
+    vi.mocked(api.getWorkflow).mockResolvedValue(reloaded)
+    await user.click(screen.getByRole('button', { name: 'Edit transitions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Transitions of Delivery' })
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Only allow the transitions ticked below' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('The statuses of this workflow have changed. Check the transitions and try again.')).toBeInTheDocument()
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    expect(dialog).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.queryByText('Saved the transitions.')).not.toBeInTheDocument()
+    // Reopening starts from the reloaded statuses.
+    await user.click(screen.getByRole('button', { name: 'Edit transitions' }))
+    const again = await screen.findByRole('dialog', { name: 'Transitions of Delivery' })
+    expect(within(again).queryByRole('checkbox', { name: /In progress/ })).not.toBeInTheDocument()
+  })
+
+  it('a new dialog is built each time it opens, so unsaved edits are gone', async () => {
+    const user = await renderLoaded()
+    await user.click(screen.getByRole('button', { name: 'Edit transitions' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Transitions of Delivery' })
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Only allow the transitions ticked below' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Edit transitions' }))
+    dialog = await screen.findByRole('dialog', { name: 'Transitions of Delivery' })
+    expect(within(dialog).getByRole('checkbox', { name: 'Only allow the transitions ticked below' })).not.toBeChecked()
   })
 })

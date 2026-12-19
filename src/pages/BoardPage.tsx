@@ -13,7 +13,7 @@ import MoveToProjectModal from '../features/issues/MoveToProjectModal'
 import { useCurrentProject, useProjects } from '../features/projects/projectsContext'
 import { useIssueLookups } from '../features/issues/useIssueLookups'
 import { useIssues } from '../features/issues/useIssues'
-import { workflowById, workflowOfStatus } from '../features/workflows/workflows'
+import { dropRefusal, noMatchingStatusMessage, workflowById } from '../features/workflows/workflows'
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut'
 import { findType } from '../../shared/hierarchy.ts'
 import type { Issue, MoveToProjectBody } from '../../shared/issue.ts'
@@ -188,18 +188,24 @@ export default function BoardPage() {
   }
 
   async function onUpdate(id: string, changes: Parameters<typeof updateIssue>[1]) {
-    const saved = await updateIssue(id, changes)
-    if (changes.labels) addLabels(saved.labels)
-    return saved
+    try {
+      const saved = await updateIssue(id, changes)
+      if (changes.labels) addLabels(saved.labels)
+      return saved
+    } catch (err) {
+      // A refused status change may mean this page's workflow rules are out of date.
+      if (changes.statusId !== undefined) void reloadWorkflows()
+      throw err
+    }
   }
 
-  /** A drop the card's own workflow can't take: the card went back, so say why. */
+  /** A drop the card's own workflow can't take: the card went back, so say why. The rules may be out of date, so reload them. */
   function onMoveRefused(id: string, columnId: string) {
     const issue = issues.find((other) => other.id === id)
     if (!issue || !boardWorkflow) return
-    const column = boardWorkflow.statuses.find((status) => status.id === columnId)
-    const home = workflowOfStatus(workflows, issue.statusId)
-    setError(`${issue.key} uses the workflow "${home?.name ?? 'of its project'}", which has no status that matches "${column?.name ?? 'that column'}".`)
+    // If the page's rules no longer refuse the drop (they were out of date), still say the card was refused.
+    setError(dropRefusal(issue, columnId, workflows, boardWorkflow) ?? noMatchingStatusMessage(issue, columnId, workflows, boardWorkflow))
+    void reloadWorkflows()
   }
 
   function openDetails(id: string) {

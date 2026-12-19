@@ -11,12 +11,21 @@ import { getWorkflow, updateStatus } from './api'
 import DeleteStatusModal from './DeleteStatusModal'
 import StatusBadge from './StatusBadge'
 import StatusModal from './StatusModal'
+import TransitionsModal from './TransitionsModal'
 import './WorkflowEditor.scss'
 
 type StatusModalState = { key: number; open: boolean; mode: React.ComponentProps<typeof StatusModal>['mode'] }
 type DeleteState = { key: number; open: boolean; status: WorkflowStatus }
+type TransitionsState = { key: number; open: boolean }
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+
+/** What the Transitions section says about the rule. */
+function transitionsSummary(workflow: Workflow): string {
+  if (!workflow.enforceTransitions) return 'Items can move from any status to any other.'
+  const total = workflow.statuses.length * (workflow.statuses.length - 1)
+  return `Only the ticked transitions are allowed: ${workflow.transitions.length} of ${total}.`
+}
 
 /** The settings page of one workflow: edit its statuses and their order. */
 export default function WorkflowEditor({ workflowId }: { workflowId: string }) {
@@ -28,6 +37,7 @@ export default function WorkflowEditor({ workflowId }: { workflowId: string }) {
   const [announcement, setAnnouncement] = useState('')
   const [statusModal, setStatusModal] = useState<StatusModalState | null>(null)
   const [deleteModal, setDeleteModal] = useState<DeleteState | null>(null)
+  const [transitionsModal, setTransitionsModal] = useState<TransitionsState | null>(null)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
@@ -108,6 +118,24 @@ export default function WorkflowEditor({ workflowId }: { workflowId: string }) {
     setDeleteModal((current) => ({ key: (current?.key ?? 0) + 1, open: true, status }))
   }
 
+  function openTransitions() {
+    setTransitionsModal((current) => ({ key: (current?.key ?? 0) + 1, open: true }))
+  }
+
+  function onTransitionsSaved(next: Workflow) {
+    setWorkflow(next)
+    setConflict(null)
+    setTransitionsModal((current) => (current ? { ...current, open: false } : current))
+    setAnnouncement('Saved the transitions.')
+  }
+
+  function onTransitionsRefused(err: ApiError) {
+    setTransitionsModal((current) => (current ? { ...current, open: false } : current))
+    showRefusal(err, 'Could not save the transitions')
+    // A status was changed since the page loaded: show the current statuses and moves.
+    void getWorkflow(workflowId).then(setWorkflow, () => {})
+  }
+
   function onStatusSaved(next: Workflow, adding: boolean, name: string) {
     setWorkflow(next)
     setConflict(null)
@@ -130,6 +158,12 @@ export default function WorkflowEditor({ workflowId }: { workflowId: string }) {
   }
 
   const statuses = workflow?.statuses ?? []
+  // Statuses no transition leads to or from, named on the page while the rule is on.
+  const isolated = workflow?.enforceTransitions
+    ? workflow.statuses
+        .filter((status) => !workflow.transitions.some((pair) => pair.fromId === status.id || pair.toId === status.id))
+        .map((status) => status.name)
+    : []
   return (
     <div className="workflow-editor" ref={rootRef}>
       <PageHeader
@@ -209,6 +243,21 @@ export default function WorkflowEditor({ workflowId }: { workflowId: string }) {
             disabled={busy}
             onClick={openAdd}
           />
+
+          <section className="workflow-editor__transitions" aria-labelledby="workflow-transitions-heading">
+            <h2 id="workflow-transitions-heading" className="workflow-editor__heading">Transitions</h2>
+            <p>{transitionsSummary(workflow)}</p>
+            {isolated.length > 0 && (
+              <p>Items can&apos;t move to or from {isolated.join(', ')} until you allow a transition.</p>
+            )}
+            <PageButton
+              variant="secondary"
+              icon={<PencilSimpleIcon size={14} />}
+              title="Edit transitions"
+              disabled={busy}
+              onClick={openTransitions}
+            />
+          </section>
         </>
       )}
 
@@ -230,6 +279,16 @@ export default function WorkflowEditor({ workflowId }: { workflowId: string }) {
                 : (next.statuses.find((s) => !workflow.statuses.some((old) => old.id === s.id))?.name ?? '')
             onStatusSaved(next, mode.kind === 'add', name)
           }}
+        />
+      )}
+      {transitionsModal && workflow && (
+        <TransitionsModal
+          key={`transitions-${transitionsModal.key}`}
+          open={transitionsModal.open}
+          workflow={workflow}
+          onClose={() => setTransitionsModal((current) => (current ? { ...current, open: false } : current))}
+          onSaved={onTransitionsSaved}
+          onRefused={onTransitionsRefused}
         />
       )}
       {deleteModal && workflow && (
