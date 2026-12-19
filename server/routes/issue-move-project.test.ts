@@ -1,10 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import type { Issue, MoveToProjectResult } from '../../shared/issue.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { archiveProject, createProject, issueByKey, patchProject } from '../test/project-helpers.ts'
 import { createIssue, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
@@ -27,7 +31,7 @@ async function tree(cookie: string) {
   const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic, labels: ['Alpha'] })
   const s1 = await createIssue(cookie, { title: 'Story 1', parentId: epic.id, labels: ['Beta'] })
   const s2 = await createIssue(cookie, { title: 'Story 2', parentId: epic.id, typeId: ids.Story })
-  const sub = await createIssue(cookie, { title: 'Sub', parentId: s2.id, status: 'done' })
+  const sub = await createIssue(cookie, { title: 'Sub', parentId: s2.id, statusId: statusIds.done })
   return { epic, s1, s2, sub }
 }
 
@@ -55,7 +59,7 @@ describe('E30: moving a whole subtree', () => {
     expect(byTitle['Sub'].parentId).toBe(s2.id)
     expect(byTitle['Epic'].labels).toEqual(['Alpha'])
     expect(byTitle['Story 1'].labels).toEqual(['Beta'])
-    expect(byTitle['Sub'].status).toBe('done')
+    expect(byTitle['Sub'].statusId).toBe(statusIds.done)
     expect([byTitle['Epic'].rank, byTitle['Story 1'].rank, byTitle['Story 2'].rank, byTitle['Sub'].rank]).toEqual([
       epic.rank,
       s1.rank,
@@ -325,7 +329,7 @@ describe('E35: a move and a bulk edit of the same issues at once', () => {
     for (let round = 0; round < 3; round++) {
       const results = await Promise.all([
         moveTo(cookie, epic.id, { projectId: round % 2 === 0 ? o.id : await defaultProjectId() }),
-        api('/api/issues/bulk', { ...send('POST', { ids: all, status: 'in_progress', addLabels: [`R${round}`] }), cookie }),
+        api('/api/issues/bulk', { ...send('POST', { ids: all, statusId: statusIds.in_progress, addLabels: [`R${round}`] }), cookie }),
       ])
       expect(results.map((r) => r.status)).toEqual([200, 200])
     }

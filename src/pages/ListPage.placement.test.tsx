@@ -4,17 +4,19 @@ import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import * as hierarchyApi from '../features/hierarchy/api'
+import * as workflowsApi from '../features/workflows/api'
 import * as api from '../features/issues/api'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
 import * as usersApi from '../features/users/api'
 import { fakeTree } from '../test/fakeListTreeControls'
-import { makeIssue, otherProject, project, scheme, users } from '../test/fixtures'
+import { makeIssue, otherProject, project, scheme, users, workflow } from '../test/fixtures'
 import ListPage from './ListPage'
 
 vi.mock('../features/list/ListTree', async () => await import('../test/fakeListTree'))
 vi.mock('../features/issues/fields', async () => await import('../test/fakeFields'))
 vi.mock('../features/issues/api')
 vi.mock('../features/hierarchy/api')
+vi.mock('../features/workflows/api')
 vi.mock('../features/users/api')
 
 const SESSION = vi.hoisted(() => ({ data: { user: { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' } } }))
@@ -65,6 +67,7 @@ beforeEach(() => {
   localStorage.clear()
   fakeTree.reset()
   vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
+  vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue([])
 })

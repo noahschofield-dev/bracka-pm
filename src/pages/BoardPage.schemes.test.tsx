@@ -5,11 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import type { Project } from '../../shared/project.ts'
 import * as hierarchyApi from '../features/hierarchy/api'
+import * as workflowsApi from '../features/workflows/api'
 import * as api from '../features/issues/api'
 import { SidePanelSlotContext } from '../components/Layout/SidePanelSlot'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
 import * as usersApi from '../features/users/api'
-import { makeIssue, otherProject, otherScheme, project, scheme, users } from '../test/fixtures'
+import { makeIssue, otherProject, otherScheme, project, scheme, users, workflow } from '../test/fixtures'
 import BoardPage from './BoardPage'
 
 // The real board is a Syncfusion Kanban, which doesn't run in jsdom.
@@ -27,6 +28,7 @@ vi.mock('../components/KanbanBoard/KanbanBoard', () => ({
 vi.mock('../features/issues/fields', async () => await import('../test/fakeFields'))
 vi.mock('../features/issues/api')
 vi.mock('../features/hierarchy/api')
+vi.mock('../features/workflows/api')
 vi.mock('../features/users/api')
 
 const SESSION = vi.hoisted(() => ({ data: { user: { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' } } }))
@@ -74,6 +76,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
   vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme, otherScheme])
+  vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue([])
 })

@@ -26,12 +26,12 @@ export async function recursiveRollups(executor: Executor, scope: IssueScope): P
       )})`
     : sql`and i.parent_id in ${recursiveListedIssueIds(scope.projectId)}`
   const result = await executor.execute<{ root: string; total: number; done: number; estimate: number | null }>(sql`
-    with recursive tree(root, id, status, estimate) as (
-      select i.parent_id, i.id, i.status, i.estimate from issue i where i.parent_id is not null ${filter}
+    with recursive tree(root, id, category, estimate) as (
+      select i.parent_id, i.id, s.category, i.estimate from issue i join workflow_status s on s.id = i.status_id where i.parent_id is not null ${filter}
       union all
-      select t.root, c.id, c.status, c.estimate from tree t join issue c on c.parent_id = t.id
+      select t.root, c.id, s.category, c.estimate from tree t join issue c on c.parent_id = t.id join workflow_status s on s.id = c.status_id
     ) cycle id set is_cycle using path
-    select root, count(*)::int as total, (count(*) filter (where status = 'done'))::int as done,
+    select root, count(*)::int as total, (count(*) filter (where category = 'done'))::int as done,
            sum(estimate)::int as estimate
     from tree where not is_cycle group by root
   `)

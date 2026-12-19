@@ -1,0 +1,87 @@
+@use '../../styles/tokens' as *;
+
+.workflow-editor {
+  max-width: 48rem;
+
+  &__intro {
+    margin: 0 0 $space-4;
+    color: $color-text-muted;
+    font-size: 0.8125rem;
+  }
+
+  &__status {
+    color: $color-text-muted;
+  }
+
+  &__load-error {
+    display: flex;
+    align-items: center;
+    gap: $space-4;
+    padding: $space-3;
+    border-radius: $radius-md;
+    background: $color-error-tint;
+    color: $color-error;
+    font-size: 0.8125rem;
+
+    p {
+      margin: 0;
+    }
+  }
+
+  &__statuses {
+    display: flex;
+    flex-direction: column;
+    gap: $space-1;
+    margin: 0 0 $space-3;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__buttons {
+    display: flex;
+    margin-left: auto;
+    gap: $space-1;
+
+    .page-button {
+      padding: $space-1 $space-2;
+    }
+  }
+
+  // Visually hidden, still announced.
+  &__live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.workflow-status {
+  display: flex;
+  align-items: center;
+  gap: $space-3;
+  padding: $space-2 $space-3;
+  border: 1px solid $color-border;
+  border-radius: $radius-md;
+  background: $color-bg;
+  font-size: 0.8125rem;
+  font-weight: 500;
+
+  &__category,
+  &__count {
+    color: $color-text-muted;
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+}
+
+.status-form__warning {
+  margin: 0;
+  padding: $space-2 $space-3;
+  border-radius: $radius-md;
+  background: $color-warning-tint;
+  color: $color-warning;
+  font-size: 0.8125rem;
+}

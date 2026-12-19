@@ -314,7 +314,7 @@ export default function CreateIssueModal({
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not create the issue'
       const field = err instanceof ApiError ? err.field : undefined
-      if (field && field !== 'status' && field in ISSUE_FIELD_LABELS) {
+      if (field && field !== 'statusId' && field in ISSUE_FIELD_LABELS) {
         setFieldErrors({ [field]: message })
       } else {
         setFormError(message)

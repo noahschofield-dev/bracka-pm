@@ -1,13 +1,15 @@
 import { renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ada, bob, scheme } from '../../test/fixtures'
+import { ada, bob, scheme, workflow } from '../../test/fixtures'
 import * as hierarchyApi from '../hierarchy/api'
+import * as workflowsApi from '../workflows/api'
 import * as usersApi from '../users/api'
 import * as api from './api'
 import { mergeLabels, useIssueLookups } from './useIssueLookups'
 
 vi.mock('./api')
 vi.mock('../hierarchy/api')
+vi.mock('../workflows/api')
 vi.mock('../users/api')
 
 const session = vi.hoisted(() => ({ current: null as null | { user: { id: string; name: string; email: string } } }))
@@ -16,6 +18,7 @@ vi.mock('../../lib/auth-client', () => ({ useSession: () => ({ data: session.cur
 beforeEach(() => {
   vi.resetAllMocks()
   session.current = { user: { id: ada.id, name: ada.name, email: ada.email } }
+  vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow])
 })
 
 describe('mergeLabels', () => {

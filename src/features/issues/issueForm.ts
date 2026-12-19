@@ -26,7 +26,7 @@ export const ISSUE_FIELD_LABELS: Record<string, string> = {
   dueDate: 'Due date',
   labels: 'Labels',
   estimate: 'Estimate',
-  status: 'Status',
+  statusId: 'Status',
   sectionId: 'Section',
 }
 

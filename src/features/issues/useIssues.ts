@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   BulkIssueUpdate,
   Issue,
-  IssueStatus,
   IssueUpdate,
   MoveIssueBody,
   MoveToProjectBody,
   MoveToProjectResult,
   PromoteIssueBody,
 } from '../../../shared/issue.ts'
+import type { Workflow } from '../../../shared/workflow.ts'
+import { workflowOfStatus } from '../workflows/workflows'
 import {
   addIssueToProject,
   bulkUpdateIssues,
@@ -21,10 +22,17 @@ import {
   updateIssue as saveIssue,
 } from './api'
 
-/** The issue fields an update touches (the description pair is stored in two fields). */
-function appliedFields(changes: IssueUpdate): Partial<Issue> {
+/**
+ * The issue fields an update touches (the description pair is stored in two fields). A new status also
+ * sets the category, when the status is known.
+ */
+function appliedFields(changes: IssueUpdate, workflows: Workflow[] | null): Partial<Issue> {
   const { description, descriptionFormat, ...rest } = changes
   const applied: Partial<Issue> = { ...rest }
+  if (changes.statusId !== undefined) {
+    const category = workflowOfStatus(workflows, changes.statusId)?.statuses.find((s) => s.id === changes.statusId)?.category
+    if (category) applied.statusCategory = category
+  }
   if (description !== undefined) {
     applied.description = description
     applied.descriptionFormat = description === null ? 'text' : (descriptionFormat ?? 'text')
@@ -33,8 +41,13 @@ function appliedFields(changes: IssueUpdate): Partial<Issue> {
 }
 
 /** Loads one project's issues and keeps them in sync with edits (optimistic, with rollback). */
-export function useIssues(projectId: string) {
+export function useIssues(projectId: string, workflows: Workflow[] | null = null) {
   const [issues, setIssues] = useState<Issue[]>([])
+  // Read through a ref so the callbacks below stay stable when the workflows load or change.
+  const workflowsRef = useRef(workflows)
+  useEffect(() => {
+    workflowsRef.current = workflows
+  }, [workflows])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   // Only the newest load may write state, so a slow reply for another project is ignored.
@@ -81,7 +94,7 @@ export function useIssues(projectId: string) {
    */
   const updateIssue = useCallback(
     async (id: string, changes: IssueUpdate): Promise<Issue> => {
-      const applied = appliedFields(changes)
+      const applied = appliedFields(changes, workflowsRef.current)
       const keys = Object.keys(applied) as (keyof Issue)[]
       let previous: Partial<Issue> = {}
       setIssues((current) =>
@@ -237,12 +250,19 @@ export function useIssues(projectId: string) {
     [replaceIssues],
   )
 
+  /**
+   * Saves a status change from the board. Returns false when it failed. On success the server's copy is
+   * swapped in, unless the item has moved on to another status meanwhile (a quicker second drag).
+   */
   const moveIssueStatus = useCallback(
-    async (id: string, status: IssueStatus) => {
+    async (id: string, statusId: string): Promise<boolean> => {
       // The board already shows the card in its new column; mirror that in state, then save.
-      setIssues((current) => current.map((issue) => (issue.id === id ? { ...issue, status } : issue)))
+      const applied = appliedFields({ statusId }, workflowsRef.current)
+      setIssues((current) => current.map((issue) => (issue.id === id ? { ...issue, ...applied } : issue)))
       try {
-        await saveIssue(id, { status })
+        const saved = await saveIssue(id, { statusId })
+        setIssues((current) => current.map((issue) => (issue.id === id && issue.statusId === statusId ? saved : issue)))
+        return true
       } catch (err) {
         const message = err instanceof Error ? `Could not move the issue: ${err.message}` : 'Could not move the issue'
         // Put the card back where the server says it is. A successful reload clears the error,
@@ -250,6 +270,7 @@ export function useIssues(projectId: string) {
         const load = loadRef.current + 1
         await reload()
         if (loadRef.current === load) setError(message)
+        return false
       }
     },
     [reload],

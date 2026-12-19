@@ -2,18 +2,12 @@
 // Pure and linear-ish (O(n log n)): it builds a child map once. See the List view section of the README.
 import { endOfWeekDateOnly, isOverdue } from '../../../shared/dates.ts'
 import { canHaveChild, maxDepthOf, type Hierarchy, type IssueType, type IssueTypeIconName } from '../../../shared/hierarchy.ts'
-import {
-  ISSUE_PRIORITIES,
-  ISSUE_STATUSES,
-  type Issue,
-  type IssuePriority,
-  type IssueRollup,
-  type IssueStatus,
-} from '../../../shared/issue.ts'
+import { ISSUE_PRIORITIES, type Issue, type IssuePriority, type IssueRollup } from '../../../shared/issue.ts'
 import { compareRanks } from '../../../shared/rank.ts'
 import { issueDepths } from '../issues/issueDepth'
 import { rankIn } from '../projects/placement'
 import type { UserSummary } from '../../../shared/user.ts'
+import { STATUS_CATEGORIES, STATUS_CATEGORY_LABELS, type StatusCategory, type Workflow } from '../../../shared/workflow.ts'
 import type { ListSortKey } from './listColumns'
 import { isFiltered, type ListQuery } from './listQuery'
 
@@ -35,7 +29,14 @@ export interface ListIssueRow {
   typePosition?: number | null
   /** A child that fits the scheme's mode and max depth is possible (types for it exist, and the depth allows it). */
   canHaveChildren: boolean
-  status: IssueStatus
+  statusId: string
+  statusCategory: StatusCategory
+  /** The status name, or the category's label when the workflows aren't loaded. */
+  statusName: string
+  /** Null when the status isn't known. */
+  statusColor: string | null
+  /** The status's position in its workflow, for sorting. */
+  statusPosition: number
   assigneeId: string | null
   /** The name, 'Unassigned' or 'Unknown user'. */
   assigneeName: string
@@ -77,6 +78,8 @@ export interface BuildListRowsInput {
   /** The hierarchies of every scheme the listed issues use (see listedSchemes), or null when they couldn't be loaded. */
   hierarchies: readonly Hierarchy[] | null
   users: UserSummary[] | null
+  /** Every workflow (for status names, colours and order), or null when they couldn't be loaded. */
+  workflows: Workflow[] | null
   rollups: Map<string, IssueRollup>
   query: ListQuery
   currentUserId: string | null
@@ -88,6 +91,7 @@ export interface BuildListRowsInput {
 
 interface MatchContext {
   knownTypeIds: Set<string>
+  knownStatusIds: Set<string>
   currentUserId: string | null
   today: string
   weekEnd: string
@@ -106,7 +110,9 @@ export function matchesQuery(issue: Issue, query: ListQuery, ctx: MatchContext):
   // Unknown type ids are ignored; when none are known the filter is off.
   const types = query.types.filter((id) => ctx.knownTypeIds.has(id))
   if (types.length > 0 && !types.includes(issue.typeId)) return false
-  if (query.statuses.length > 0 && !query.statuses.includes(issue.status)) return false
+  // Unknown status ids (an old link, a deleted status) are ignored; when none are known the filter is off.
+  const statuses = query.statuses.filter((id) => ctx.knownStatusIds.has(id))
+  if (statuses.length > 0 && !statuses.includes(issue.statusId)) return false
   if (query.assignees.length > 0) {
     const ok = query.assignees.some((a) =>
       a === 'me' ? ctx.currentUserId !== null && issue.assigneeId === ctx.currentUserId : a === 'unassigned' ? issue.assigneeId === null : issue.assigneeId === a,
@@ -118,7 +124,7 @@ export function matchesQuery(issue: Issue, query: ListQuery, ctx: MatchContext):
     const wanted = new Set(query.labels.map((name) => name.toLowerCase()))
     if (!issue.labels.some((name) => wanted.has(name.toLowerCase()))) return false
   }
-  if (query.due === 'overdue' && !isOverdue(issue.dueDate, issue.status, ctx.today)) return false
+  if (query.due === 'overdue' && !isOverdue(issue.dueDate, issue.statusCategory, ctx.today)) return false
   if (query.due === 'week' && !(issue.dueDate !== null && issue.dueDate >= ctx.today && issue.dueDate <= ctx.weekEnd)) {
     return false
   }
@@ -136,7 +142,7 @@ function sortValue(row: ListIssueRow, key: ListSortKey): SortValue {
     case 'summary':
       return row.title.toLowerCase() || null
     case 'status':
-      return ISSUE_STATUSES.indexOf(row.status)
+      return [STATUS_CATEGORIES.indexOf(row.statusCategory), row.statusPosition]
     case 'assignee':
       return row.assigneeId === null ? null : row.assigneeName.toLowerCase()
     case 'priority':
@@ -158,7 +164,12 @@ function sortValue(row: ListIssueRow, key: ListSortKey): SortValue {
 
 function compareValues(a: Exclude<SortValue, null>, b: Exclude<SortValue, null>, ra: ListIssueRow, rb: ListIssueRow, key: ListSortKey): number {
   if (Array.isArray(a) && Array.isArray(b)) {
-    return a[0] - b[0] || a[1] - b[1] || (ra.typeName ?? '').localeCompare(rb.typeName ?? '')
+    // Types: level, then position, then name. Statuses: category, then position, then name.
+    return (
+      a[0] - b[0] ||
+      a[1] - b[1] ||
+      (key === 'status' ? ra.statusName.localeCompare(rb.statusName) : (ra.typeName ?? '').localeCompare(rb.typeName ?? ''))
+    )
   }
   if (typeof a === 'number' && typeof b === 'number') return a - b
   if (key === 'summary' || key === 'assignee') return String(a).localeCompare(String(b))
@@ -189,7 +200,7 @@ export function compareSiblings(
 }
 
 export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; matchIds: Set<string>; filtered: boolean } {
-  const { projectId, issues, hierarchies, users, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder } = input
+  const { projectId, issues, hierarchies, users, workflows, rollups, query, currentUserId, today, expandedIds, pinnedIds, addingUnder } = input
   const filtered = isFiltered(query)
 
   const byId = new Map(issues.map((issue) => [issue.id, issue]))
@@ -202,9 +213,10 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
     })
   }
   const userById = new Map((users ?? []).map((u) => [u.id, u]))
+  const statusById = new Map((workflows ?? []).flatMap((workflow) => workflow.statuses.map((status) => [status.id, status] as const)))
 
   // 1. Matches.
-  const ctx: MatchContext = { knownTypeIds: new Set(typeById.keys()), currentUserId, today, weekEnd: endOfWeekDateOnly(today) }
+  const ctx: MatchContext = { knownTypeIds: new Set(typeById.keys()), knownStatusIds: new Set(statusById.keys()), currentUserId, today, weekEnd: endOfWeekDateOnly(today) }
   const matchIds = new Set<string>()
   for (const issue of issues) {
     if (!filtered || pinnedIds.has(issue.id) || matchesQuery(issue, query, ctx)) matchIds.add(issue.id)
@@ -245,13 +257,17 @@ export function buildListRows(input: BuildListRowsInput): { rows: ListRow[]; mat
       levelIndex: found?.levelIndex ?? null,
       typePosition: found?.type.position ?? null,
       canHaveChildren: found ? canHaveChild(found.hierarchy, issue.typeId, depths?.get(issue.id) ?? 0) : false,
-      status: issue.status,
+      statusId: issue.statusId,
+      statusCategory: issue.statusCategory,
+      statusName: statusById.get(issue.statusId)?.name ?? STATUS_CATEGORY_LABELS[issue.statusCategory],
+      statusColor: statusById.get(issue.statusId)?.color ?? null,
+      statusPosition: statusById.get(issue.statusId)?.position ?? 0,
       assigneeId: issue.assigneeId,
       assigneeName: issue.assigneeId === null ? 'Unassigned' : (assignee?.name ?? 'Unknown user'),
       priority: issue.priority,
       startDate: issue.startDate,
       dueDate: issue.dueDate,
-      overdue: isOverdue(issue.dueDate, issue.status, today),
+      overdue: isOverdue(issue.dueDate, issue.statusCategory, today),
       estimate: issue.estimate,
       estimateRollup: rollup?.estimate ?? null,
       labels: issue.labels,

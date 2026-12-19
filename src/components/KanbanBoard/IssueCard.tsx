@@ -1,6 +1,6 @@
 import { UserCircleIcon } from '@phosphor-icons/react'
 import type { IssueTypeIconName } from '../../../shared/hierarchy.ts'
-import { ISSUE_PRIORITY_LABELS, type IssuePriority, type IssueStatus } from '../../../shared/issue.ts'
+import { ISSUE_PRIORITY_LABELS, type IssuePriority } from '../../../shared/issue.ts'
 import IssueTypeIcon from '../../features/hierarchy/IssueTypeIcon'
 import PriorityIcon from '../../features/issues/PriorityIcon'
 import { UNASSIGNED_KEY } from './assignee'
@@ -12,7 +12,10 @@ export interface CardRecord {
   code: string // e.g. BRK-12 (not named `key`: React reserves that prop name)
   title: string
   description: string | null
-  status: IssueStatus
+  /** The id of the board column (a status of the open project's workflow) the card is drawn in. The board's keyField. */
+  columnId: string
+  /** The card's own status name when that status isn't one of the board's columns (it belongs to a project on another workflow), else null. */
+  foreignStatus: string | null
   /** Type name, icon and color. Null when the hierarchy couldn't be loaded. */
   typeName: string | null
   typeIcon: IssueTypeIconName | null
@@ -55,6 +58,7 @@ export default function IssueCard(card: CardRecord) {
         </div>
       )}
       <div className="issue-card__title">{card.title}</div>
+      {card.foreignStatus && <div className="issue-card__status">Status: {card.foreignStatus}</div>}
       <div className="issue-card__footer">
         <span className="issue-card__meta">
           {card.typeIcon && card.typeColor && (

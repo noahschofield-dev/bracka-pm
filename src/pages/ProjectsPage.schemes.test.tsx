@@ -4,13 +4,15 @@ import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../shared/project.ts'
 import * as hierarchyApi from '../features/hierarchy/api'
+import * as workflowsApi from '../features/workflows/api'
 import * as api from '../features/projects/api'
 import { ProjectsContext, type ProjectsState } from '../features/projects/projectsContext'
-import { otherProject, otherScheme, project, scheme } from '../test/fixtures'
+import { otherProject, otherScheme, project, scheme, workflow } from '../test/fixtures'
 import ProjectsPage from './ProjectsPage'
 
 vi.mock('../features/projects/api')
 vi.mock('../features/hierarchy/api')
+vi.mock('../features/workflows/api')
 
 const archived: Project = { ...otherProject, id: 'p-old', key: 'OLD', name: 'Old stuff', archivedAt: '2026-12-10T10:00:00.000Z' }
 
@@ -35,6 +37,7 @@ function renderPage() {
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme, otherScheme])
+  vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow])
   vi.mocked(api.getTypeUsage).mockResolvedValue([{ typeId: 't-task', name: 'Task', count: 2 }])
 })
 

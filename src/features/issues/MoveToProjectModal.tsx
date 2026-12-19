@@ -5,11 +5,14 @@ import Modal from '../../components/Modal/Modal'
 import type { HierarchyScheme, TypeMap, TypeUsage } from '../../../shared/hierarchy.ts'
 import type { Issue, MoveToProjectBody } from '../../../shared/issue.ts'
 import type { Project } from '../../../shared/project.ts'
+import { suggestStatusMap, type StatusMap, type StatusUsage, type Workflow } from '../../../shared/workflow.ts'
 import { ApiError } from '../../lib/api'
 import ConflictAlert from '../hierarchy/ConflictAlert'
 import IssueTypeIcon from '../hierarchy/IssueTypeIcon'
 import { schemeById, schemeOfType, suggestTypeMap } from '../hierarchy/schemes'
 import TypeMappingFields from '../hierarchy/TypeMappingFields'
+import StatusMappingFields from '../workflows/StatusMappingFields'
+import { workflowById } from '../workflows/workflows'
 import { OptionSelect } from './fields'
 import './MoveToProjectModal.scss'
 
@@ -21,6 +24,10 @@ interface MoveToProjectModalProps {
   projects: Project[]
   /** Every hierarchy scheme, or null when they couldn't be loaded. */
   schemes: HierarchyScheme[] | null
+  /** Every workflow, or null while loading or when they couldn't be loaded. */
+  workflows: Workflow[] | null
+  /** The workflows are still loading (null with no error). */
+  workflowsLoading?: boolean
   onClose: () => void
   /** Rejects with the server's error, which is shown under Project. */
   onMove: (body: MoveToProjectBody) => Promise<void>
@@ -61,6 +68,20 @@ function typesBeingMoved(issues: Issue[], ids: Set<string>, scheme: HierarchySch
   return usage
 }
 
+/** The statuses of the given issues, with counts, in the order of their workflow. */
+function statusesBeingMoved(issues: Issue[], ids: Set<string>, workflows: Workflow[] | null): StatusUsage[] {
+  const counts = new Map<string, number>()
+  for (const i of issues) if (ids.has(i.id)) counts.set(i.statusId, (counts.get(i.statusId) ?? 0) + 1)
+  const usage: StatusUsage[] = []
+  for (const workflow of workflows ?? []) {
+    for (const status of workflow.statuses) {
+      const count = counts.get(status.id)
+      if (count) usage.push({ statusId: status.id, name: status.name, category: status.category, count })
+    }
+  }
+  return usage
+}
+
 /** "Move to another project…": the issue and all its descendants get new keys in the chosen project. */
 export default function MoveToProjectModal({
   open,
@@ -68,6 +89,8 @@ export default function MoveToProjectModal({
   issues,
   projects,
   schemes,
+  workflows,
+  workflowsLoading = false,
   onClose,
   onMove,
 }: MoveToProjectModalProps) {
@@ -77,6 +100,7 @@ export default function MoveToProjectModal({
   )
   const [projectId, setProjectId] = useState<string>(targets[0]?.id ?? '')
   const [typeMap, setTypeMap] = useState<TypeMap>({})
+  const [statusMap, setStatusMap] = useState<StatusMap>({})
   const [conflict, setConflict] = useState<{ message: string; conflicts: NonNullable<ApiError['conflicts']> } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -88,6 +112,7 @@ export default function MoveToProjectModal({
     if (open) {
       setProjectId(targets[0]?.id ?? '')
       setTypeMap({})
+      setStatusMap({})
       setConflict(null)
       setError(null)
       setSaving(false)
@@ -114,16 +139,23 @@ export default function MoveToProjectModal({
   const schemesMissing = otherScheme && (!sourceScheme || !targetScheme)
   // Same-named types are preselected for whichever project is shown, including the one the dialog opens on.
   // Choices the user made win over the suggestion.
-  const mapping = useMemo(
-    () => ({ ...(otherScheme && targetScheme ? suggestTypeMap(usage, targetScheme) : {}), ...typeMap }),
-    [otherScheme, targetScheme, usage, typeMap],
-  )
+  const mapping = { ...(otherScheme && targetScheme ? suggestTypeMap(usage, targetScheme) : {}), ...typeMap }
   const mappingComplete = !otherScheme || (!!targetScheme && usage.every((type) => mapping[type.typeId]))
+
+  // Another workflow in the target: every status being moved must be mapped to a status there. This is
+  // independent of the type mapping above, and works the same way.
+  const otherWorkflow = !!home && !!target && home.workflowId !== target.workflowId
+  const targetWorkflow = workflowById(workflows, target?.workflowId)
+  const statusUsage = useMemo(() => statusesBeingMoved(issues, moved, workflows), [issues, moved, workflows])
+  const workflowsMissing = otherWorkflow && !targetWorkflow
+  const statusMapping = { ...(otherWorkflow && targetWorkflow ? suggestStatusMap(statusUsage, targetWorkflow) : {}), ...statusMap }
+  const statusMappingComplete = !otherWorkflow || (!!targetWorkflow && statusUsage.every((status) => statusMapping[status.statusId]))
 
   function chooseProject(id: string) {
     setProjectId(id)
     setConflict(null)
     setTypeMap({})
+    setStatusMap({})
   }
 
   async function onSubmit(e: FormEvent) {
@@ -138,6 +170,9 @@ export default function MoveToProjectModal({
         projectId: selected,
         ...(hasParent ? { detach: true } : {}),
         ...(otherScheme ? { typeMap: Object.fromEntries(usage.map((type) => [type.typeId, mapping[type.typeId]])) } : {}),
+        ...(otherWorkflow
+          ? { statusMap: Object.fromEntries(statusUsage.map((status) => [status.statusId, statusMapping[status.statusId]])) }
+          : {}),
       })
     } catch (err) {
       if (err instanceof ApiError && err.conflicts) setConflict({ message: err.message, conflicts: err.conflicts })
@@ -171,7 +206,7 @@ export default function MoveToProjectModal({
             title={saving ? 'Moving…' : 'Move'}
             type="submit"
             form={FORM_ID}
-            disabled={saving || selected === '' || schemesMissing || !mappingComplete}
+            disabled={saving || selected === '' || schemesMissing || workflowsMissing || !mappingComplete || !statusMappingComplete}
           />
         </>
       }
@@ -197,6 +232,19 @@ export default function MoveToProjectModal({
                   {target?.name} uses another hierarchy, {targetScheme.name}. Choose a type for each type being moved.
                 </p>
                 <TypeMappingFields used={usage} target={targetScheme} value={mapping} onChange={setTypeMap} disabled={saving} />
+              </>
+            )}
+            {workflowsMissing && (
+              <p className="move-to-project__hint move-to-project__hint--warning">
+                {workflowsLoading ? 'Loading statuses…' : "Statuses couldn't be loaded."}
+              </p>
+            )}
+            {otherWorkflow && targetWorkflow && (
+              <>
+                <p className="move-to-project__hint">
+                  {target?.name} uses another workflow, {targetWorkflow.name}. Choose a status for each status being moved.
+                </p>
+                <StatusMappingFields used={statusUsage} target={targetWorkflow} value={statusMapping} onChange={setStatusMap} disabled={saving} />
               </>
             )}
             {conflict && (

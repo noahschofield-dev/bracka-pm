@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { ada, otherScheme, scheme, users } from '../../test/fixtures'
+import { ada, otherScheme, scheme, users, workflow } from '../../test/fixtures'
 import { DEFAULT_COLUMN_STATE } from './listColumns'
 import { EMPTY_LIST_QUERY } from './listQuery'
 import ListToolbar from './ListToolbar'
@@ -15,6 +15,7 @@ function setup(hierarchies: React.ComponentProps<typeof ListToolbar>['hierarchie
       query={EMPTY_LIST_QUERY}
       onChange={onChange}
       hierarchies={hierarchies}
+      workflows={[workflow]}
       users={users}
       labels={[]}
       currentUser={ada}

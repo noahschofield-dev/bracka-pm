@@ -25,18 +25,19 @@ function renderNav(url: string, projects: Project[]) {
 beforeEach(() => localStorage.clear())
 
 describe('sideNavItems', () => {
-  it('lists HOME, BOARD, LIST, PROJECTS, HIERARCHY for a project key', () => {
+  it('lists HOME, BOARD, LIST, PROJECTS, HIERARCHY, WORKFLOWS for a project key', () => {
     expect(sideNavItems('OPS').map((i) => [i.title, i.link])).toEqual([
       ['HOME', '/'],
       ['BOARD', '/p/OPS/board'],
       ['LIST', '/p/OPS/list'],
       ['PROJECTS', '/projects'],
       ['HIERARCHY', '/settings/hierarchy-schemes'],
+      ['WORKFLOWS', '/settings/workflows'],
     ])
   })
 
   it('E36: leaves out BOARD and LIST when there is no project', () => {
-    expect(sideNavItems(null).map((i) => i.title)).toEqual(['HOME', 'PROJECTS', 'HIERARCHY'])
+    expect(sideNavItems(null).map((i) => i.title)).toEqual(['HOME', 'PROJECTS', 'HIERARCHY', 'WORKFLOWS'])
   })
 })
 

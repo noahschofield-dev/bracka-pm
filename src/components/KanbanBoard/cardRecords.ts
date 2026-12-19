@@ -3,9 +3,11 @@ import { depthLabelAt, modeOf, type Hierarchy, type IssueType } from '../../../s
 import type { Issue } from '../../../shared/issue.ts'
 import type { ProjectSection } from '../../../shared/project.ts'
 import { userInitials, type UserSummary } from '../../../shared/user.ts'
+import { findStatus, type Workflow } from '../../../shared/workflow.ts'
 import { formatDateOnly, formatDateOnlyLong } from '../../lib/dates'
 import { issueDepths } from '../../features/issues/issueDepth'
 import { sectionIdsByIssue } from '../../features/projects/placement'
+import { columnFor, statusView } from '../../features/workflows/workflows'
 import { UNASSIGNED_KEY } from './assignee'
 import type { CardRecord } from './IssueCard'
 
@@ -19,8 +21,11 @@ export function buildCardRecords(
   hierarchies: readonly Hierarchy[] | null,
   users: UserSummary[] | null,
   today: string,
-  /** The open project and its sections: each card's section is the one it has in this project. */
-  project: { projectId: string; sections: ProjectSection[] },
+  /**
+   * The open project, its sections (each card's section is the one it has in this project) and its workflow
+   * (the board's columns). `workflows` is every workflow, for items that belong to a project on another one.
+   */
+  project: { projectId: string; sections: ProjectSection[]; workflow: Workflow; workflows: Workflow[] | null },
 ): CardRecord[] {
   const typesById = new Map<string, IssueType>(
     (hierarchies ?? []).flatMap((hierarchy) =>
@@ -42,7 +47,7 @@ export function buildCardRecords(
     const type = typesById.get(i.typeId)
     const parentKey = i.parentId ? keysById.get(i.parentId) : undefined
     const assignee = i.assigneeId ? usersById.get(i.assigneeId) : undefined
-    const overdue = isOverdue(i.dueDate, i.status, today)
+    const overdue = isOverdue(i.dueDate, i.statusCategory, today)
     const section = sectionsById.get(sectionOf.get(i.id) ?? '')
     const labelScheme = schemeByType.get(i.typeId)
     const depthLabel = labelScheme && depths ? depthLabelAt(labelScheme, depths.get(i.id) ?? 0) : null
@@ -51,7 +56,8 @@ export function buildCardRecords(
       code: i.key,
       title: i.title,
       description: i.description,
-      status: i.status,
+      columnId: columnFor(i, project.workflows, project.workflow),
+      foreignStatus: findStatus(project.workflow, i.statusId) ? null : statusView(project.workflows, i).name,
       typeName: type?.name ?? null,
       typeIcon: type?.icon ?? null,
       typeColor: type?.color ?? null,

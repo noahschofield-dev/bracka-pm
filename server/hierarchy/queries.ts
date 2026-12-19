@@ -47,9 +47,9 @@ export async function getRollups(executor: Executor, scope: IssueScope): Promise
     ? sql`d.path && ${uuidArray(scope)} and a.root = any(${uuidArray(scope)})`
     : sql`d.id in ${listedIssueIds(scope.projectId)}`
   const result = await executor.execute<{ root: string; total: number; done: number; estimate: number | null }>(sql`
-    select a.root, count(*)::int as total, (count(*) filter (where d.status = 'done'))::int as done,
+    select a.root, count(*)::int as total, (count(*) filter (where s.category = 'done'))::int as done,
            sum(d.estimate)::int as estimate
-    from issue d cross join lateral unnest(d.path) as a(root)
+    from issue d join workflow_status s on s.id = d.status_id cross join lateral unnest(d.path) as a(root)
     where ${filter}
     group by a.root
   `)

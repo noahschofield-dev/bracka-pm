@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { computeRollups } from '../../../shared/rollup.ts'
 import type { Hierarchy } from '../../../shared/hierarchy.ts'
 import type { Issue } from '../../../shared/issue.ts'
-import { ada, flexibleScheme, freeScheme, makeIssue, scheme, users } from '../../test/fixtures'
+import { ada, flexibleScheme, freeScheme, makeIssue, scheme, users, workflow } from '../../test/fixtures'
 import { EMPTY_LIST_QUERY } from './listQuery'
 import { buildListRows, type BuildListRowsInput, type ListIssueRow, type ListRow } from './listRows'
 
@@ -14,6 +14,7 @@ function build(issues: Issue[], hierarchies: Hierarchy[], o: Partial<BuildListRo
     issues,
     hierarchies,
     users,
+    workflows: [workflow],
     rollups: computeRollups(issues),
     query: EMPTY_LIST_QUERY,
     currentUserId: ada.id,

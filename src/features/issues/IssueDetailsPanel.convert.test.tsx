@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue } from '../../../shared/issue.ts'
 import { computeRollups } from '../../../shared/rollup.ts'
 import { SidePanelSlotContext } from '../../components/Layout/SidePanelSlot'
-import { ada, hierarchy, makeIssue, otherProject, project, users } from '../../test/fixtures'
+import { ada, hierarchy, makeIssue, otherProject, project, users, workflow } from '../../test/fixtures'
 import IssueDetailsPanel from './IssueDetailsPanel'
 
 vi.mock('./fields', async () => await import('../../test/fakeFields'))
@@ -42,6 +42,7 @@ function Harness({
         open
         issue={current}
         issues={all}
+        workflows={[workflow]}
         hierarchy={hier}
         users={users}
         labels={[]}

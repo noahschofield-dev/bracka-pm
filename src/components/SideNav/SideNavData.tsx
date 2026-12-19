@@ -1,4 +1,4 @@
-import { HouseIcon, FoldersIcon, KanbanIcon, ListBulletsIcon, TreeStructureIcon } from '@phosphor-icons/react'
+import { FlowArrowIcon, HouseIcon, FoldersIcon, KanbanIcon, ListBulletsIcon, TreeStructureIcon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 
 export interface SideNavItem {
@@ -20,5 +20,6 @@ export function sideNavItems(projectKey: string | null): SideNavItem[] {
       : []),
     { title: 'PROJECTS', icon: <FoldersIcon size={20} />, link: '/projects' },
     { title: 'HIERARCHY', icon: <TreeStructureIcon size={20} />, link: '/settings/hierarchy-schemes' },
+    { title: 'WORKFLOWS', icon: <FlowArrowIcon size={20} />, link: '/settings/workflows' },
   ]
 }

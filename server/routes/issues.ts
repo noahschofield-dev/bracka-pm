@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -6,7 +6,6 @@ import {
   DEFAULT_PRIORITY,
   ESTIMATE_MAX,
   ISSUE_PRIORITIES,
-  ISSUE_STATUSES,
   ISSUE_TITLE_MAX,
   LABELS_PER_ISSUE_MAX,
   LABEL_NAME_MAX,
@@ -17,9 +16,11 @@ import {
   type IssuePlacement,
   type IssueRollup,
 } from '../../shared/issue.ts'
+import type { StatusCategory } from '../../shared/workflow.ts'
 import { DESCRIPTION_FORMATS, DESCRIPTION_INPUT_MAX } from '../../shared/richText.ts'
 import { db } from '../db/index.ts'
-import { issue, issueProject, project } from '../db/schema.ts'
+import { issue, issueProject, project, workflowStatus } from '../db/schema.ts'
+import { nameList } from '../hierarchy/schemes.ts'
 import { getAncestors, getRollups, getSubtree, listedIssueIds, rankOrder, type IssueScope } from '../hierarchy/queries.ts'
 import {
   applyMove,
@@ -54,6 +55,7 @@ import { addToProject, removeFromProject, setSection } from '../projects/placeme
 import { findIssueByKey, getExtraProjects, getProjectKeys } from '../projects/queries.ts'
 import { allocateNumbers, assertIssuesWritable, assertProjectActive, moveSubtreeToProject } from '../projects/rules.ts'
 import { firstSectionId } from '../projects/sections.ts'
+import { completedAtFor, getStatusCategories, resolveStatus } from '../workflows/workflows.ts'
 
 const userIdSchema = z.string('Invalid user id').trim().min(1, 'Invalid user id').max(255, 'Invalid user id')
 const dateSchema = z.iso.date('Use a valid date like 2026-12-31')
@@ -94,7 +96,7 @@ const createBody = z
     title: titleSchema,
     description: descriptionSchema.optional(),
     descriptionFormat: descriptionFormatSchema.optional(),
-    status: z.enum(ISSUE_STATUSES).default('todo'),
+    statusId: z.uuid('Invalid status id').optional(),
     typeId: z.uuid('Invalid issue type id').optional(),
     parentId: z.uuid('Invalid parent id').optional(),
     assigneeId: userIdSchema.nullable().optional(),
@@ -116,7 +118,7 @@ const updateBody = z
     title: titleSchema,
     description: descriptionSchema.nullable(),
     descriptionFormat: descriptionFormatSchema,
-    status: z.enum(ISSUE_STATUSES),
+    statusId: z.uuid('Invalid status id'),
     typeId: z.uuid('Invalid issue type id'),
     parentId: z.uuid('Invalid parent id').nullable(),
     assigneeId: userIdSchema.nullable(),
@@ -160,6 +162,7 @@ const moveToProjectBody = z.object({
   projectId: projectIdSchema,
   detach: z.boolean('detach must be true or false').optional(),
   typeMap: z.record(z.uuid('Invalid type id'), z.uuid('Invalid type id'), 'typeMap must be an object of type ids').optional(),
+  statusMap: z.record(z.uuid('Invalid status id'), z.uuid('Invalid status id'), 'statusMap must be an object of status ids').optional(),
 })
 
 const addToProjectBody = z.object({ projectId: projectIdSchema })
@@ -175,7 +178,7 @@ const bulkBody = z
       .array(z.uuid('Invalid issue id'), 'Select at least one issue')
       .min(1, 'Select at least one issue')
       .max(BULK_ISSUES_MAX, `You can change at most ${BULK_ISSUES_MAX} issues at once`),
-    status: z.enum(ISSUE_STATUSES, 'Unknown status').optional(),
+    statusId: z.uuid('Invalid status id').optional(),
     assigneeId: userIdSchema.nullable().optional(),
     priority: prioritySchema.optional(),
     addLabels: labelsSchema.optional(),
@@ -183,7 +186,7 @@ const bulkBody = z
   })
   .refine(
     (body) =>
-      body.status !== undefined ||
+      body.statusId !== undefined ||
       body.assigneeId !== undefined ||
       body.priority !== undefined ||
       (body.addLabels?.length ?? 0) > 0 ||
@@ -199,6 +202,7 @@ function toIssue(
   rollup: IssueRollup | null,
   labels: string[],
   extraProjects: IssuePlacement[],
+  categories: Map<string, StatusCategory>,
 ): Issue {
   return {
     id: row.id,
@@ -208,7 +212,10 @@ function toIssue(
     title: row.title,
     description: row.description,
     descriptionFormat: row.descriptionFormat,
-    status: row.status,
+    statusId: row.statusId,
+    // A status deleted between two reads: fall back on the completed date.
+    statusCategory: categories.get(row.statusId) ?? (row.completedAt ? 'done' : 'todo'),
+    completedAt: row.completedAt ? row.completedAt.toISOString() : null,
     typeId: row.typeId,
     parentId: row.parentId,
     rank: row.rank,
@@ -229,26 +236,28 @@ function toIssue(
 
 /** One issue with its roll-up and labels, for single-issue responses. */
 async function withExtras(row: IssueRow): Promise<Issue> {
-  const [rollups, labels, keys, extras] = await Promise.all([
+  const [rollups, labels, keys, extras, categories] = await Promise.all([
     getRollups(db, [row.id]),
     getLabelsByIssue(db, [row.id]),
     getProjectKeys(db, [row.projectId]),
     getExtraProjects(db, [row.id]),
+    getStatusCategories(db, [row.statusId]),
   ])
-  return toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [], extras.get(row.id) ?? [])
+  return toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [], extras.get(row.id) ?? [], categories)
 }
 
 /** Several issues with their roll-ups, labels and project keys (one query each). `scope` defaults to the rows' ids. */
 async function listWithExtras(rows: IssueRow[], scope?: IssueScope): Promise<Issue[]> {
   const where = scope ?? rows.map((row) => row.id)
-  const [rollups, labels, keys, extras] = await Promise.all([
+  const [rollups, labels, keys, extras, categories] = await Promise.all([
     getRollups(db, where),
     getLabelsByIssue(db, where),
     getProjectKeys(db, rows.map((row) => row.projectId)),
     getExtraProjects(db, where),
+    getStatusCategories(db, rows.map((row) => row.statusId)),
   ])
   return rows.map((row) =>
-    toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [], extras.get(row.id) ?? []),
+    toIssue(row, keys.get(row.projectId) ?? '', rollups.get(row.id) ?? null, labels.get(row.id) ?? [], extras.get(row.id) ?? [], categories),
   )
 }
 
@@ -287,13 +296,14 @@ export const issuesRoutes = new Hono<AuthEnv>()
     const parsed = createBody.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return validationErrorResponse(c, parsed.error)
 
-    const { projectId, title, status, typeId, parentId, assigneeId, reporterId, priority, startDate, dueDate, labels, estimate } =
+    const { projectId, title, statusId, typeId, parentId, assigneeId, reporterId, priority, startDate, dueDate, labels, estimate } =
       parsed.data
     try {
       const normalized = normalizeDescription(parsed.data.description, parsed.data.descriptionFormat)
       const created = await withHierarchyLock(async (tx) => {
         await assertProjectActive(tx, projectId, 'projectId')
         const resolved = await resolveCreateType(tx, { projectId, typeId, parentId })
+        const status = await resolveStatus(tx, projectId, statusId)
         if (typeof assigneeId === 'string') await assertUserExists(tx, assigneeId, 'assigneeId')
         if (reporterId !== undefined) await assertUserExists(tx, reporterId, 'reporterId')
         const rank = await rankForNewIssue(tx)
@@ -306,7 +316,8 @@ export const issuesRoutes = new Hono<AuthEnv>()
             title,
             description: normalized?.description ?? null,
             descriptionFormat: normalized?.descriptionFormat ?? 'text',
-            status,
+            statusId: status.id,
+            completedAt: status.category === 'done' ? new Date() : null,
             typeId: resolved.typeId,
             parentId: resolved.parentId,
             path: resolved.path,
@@ -336,7 +347,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
   .post('/bulk', async (c) => {
     const parsed = bulkBody.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return validationErrorResponse(c, parsed.error)
-    const { status, assigneeId, priority, addLabels = [], removeLabels = [] } = parsed.data
+    const { statusId, assigneeId, priority, addLabels = [], removeLabels = [] } = parsed.data
     const ids = [...new Set(parsed.data.ids)]
 
     const addKeys = new Set(normalizeLabels(addLabels).map((name) => name.toLowerCase()))
@@ -345,7 +356,8 @@ export const issuesRoutes = new Hono<AuthEnv>()
     }
 
     try {
-      await db.transaction(async (tx) => {
+      // A status change takes the hierarchy lock, so the status can't be deleted between the check and the write.
+      const runBulk = async (tx: Tx) => {
         // Lock in id order so two overlapping bulk edits can't deadlock.
         const locked = await tx
           .select({ id: issue.id })
@@ -359,11 +371,30 @@ export const issuesRoutes = new Hono<AuthEnv>()
         await assertIssuesWritable(tx, ids)
         if (typeof assigneeId === 'string') await assertUserExists(tx, assigneeId, 'assigneeId')
 
+        let statusSet = {}
+        if (statusId !== undefined) {
+          const [status] = await tx.select().from(workflowStatus).where(eq(workflowStatus.id, statusId))
+          if (!status) throw new IssueFieldError('Status not found', 'statusId')
+          const misfits = await tx
+            .select({ projectKey: project.key, number: issue.number })
+            .from(issue)
+            .innerJoin(project, eq(project.id, issue.projectId))
+            .where(and(inArray(issue.id, ids), ne(project.workflowId, status.workflowId)))
+            .orderBy(project.key, issue.number)
+          if (misfits.length > 0) {
+            throw new IssueFieldError(
+              `This status isn't in the workflow of ${nameList(misfits.map((row) => issueKey(row.projectKey, row.number)))}.`,
+              'statusId',
+            )
+          }
+          statusSet = { statusId: status.id, completedAt: completedAtFor(status.category) }
+        }
+
         // Runs for a labels-only change too, so updatedAt always moves.
         await tx
           .update(issue)
           .set({
-            ...(status !== undefined && { status }),
+            ...statusSet,
             ...(assigneeId !== undefined && { assigneeId }),
             ...(priority !== undefined && { priority }),
             updatedAt: new Date(),
@@ -383,7 +414,9 @@ export const issuesRoutes = new Hono<AuthEnv>()
           }
         }
         if (removeLabels.length > 0) await removeLabelsFromIssues(tx, ids, removeLabels)
-      })
+      }
+      if (statusId !== undefined) await withHierarchyLock(runBulk)
+      else await db.transaction(runBulk)
       const rows = await db.select().from(issue).where(inArray(issue.id, ids)).orderBy(rankOrder, asc(issue.number))
       return c.json({ issues: await listWithExtras(rows) })
     } catch (err) {
@@ -413,6 +446,11 @@ export const issuesRoutes = new Hono<AuthEnv>()
         if (moved) await lockForReparent(tx, id, columns.parentId ?? null)
         const [current] = await tx.select().from(issue).where(eq(issue.id, id)).for('update')
         if (!current) throw new HierarchyRuleError('Not found', { status: 404 })
+        let statusSet = {}
+        if (columns.statusId !== undefined) {
+          const status = await resolveStatus(tx, current.projectId, columns.statusId)
+          statusSet = { statusId: status.id, completedAt: completedAtFor(status.category) }
+        }
         if (typeof columns.assigneeId === 'string') await assertUserExists(tx, columns.assigneeId, 'assigneeId')
         if (columns.reporterId !== undefined) await assertUserExists(tx, columns.reporterId, 'reporterId')
         if (columns.startDate !== undefined || columns.dueDate !== undefined) {
@@ -427,6 +465,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
           .update(issue)
           .set({
             ...columns,
+            ...statusSet,
             ...(placement && { sectionId: placement.sectionId, path: placement.position.path, depth: placement.position.depth }),
             ...normalized,
             updatedAt: new Date(),
@@ -438,7 +477,7 @@ export const issuesRoutes = new Hono<AuthEnv>()
         return updated
       }
       const treeChange = columns.typeId !== undefined || columns.parentId !== undefined
-      const row = treeChange ? await withHierarchyLock(run) : await db.transaction(run)
+      const row = treeChange || columns.statusId !== undefined ? await withHierarchyLock(run) : await db.transaction(run)
       return c.json({ issue: await withExtras(row) })
     } catch (err) {
       return ruleErrorResponse(c, err)

@@ -7,12 +7,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HierarchyScheme } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
 import * as hierarchyApi from '../features/hierarchy/api'
+import * as workflowsApi from '../features/workflows/api'
 import * as api from '../features/issues/api'
 import * as usersApi from '../features/users/api'
 import { ApiError } from '../lib/api'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
 import type { Project } from '../../shared/project.ts'
-import { makeIssue, project, scheme, users } from '../test/fixtures'
+import { makeIssue, project, scheme, users, workflow } from '../test/fixtures'
 import { fakeTree } from '../test/fakeListTreeControls'
 import ListPage from './ListPage'
 
@@ -20,6 +21,7 @@ vi.mock('../features/list/ListTree', async () => await import('../test/fakeListT
 vi.mock('../features/issues/fields', async () => await import('../test/fakeFields'))
 vi.mock('../features/issues/api')
 vi.mock('../features/hierarchy/api')
+vi.mock('../features/workflows/api')
 vi.mock('../features/users/api')
 
 const SESSION = vi.hoisted(() => ({ data: { user: { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' } } }))
@@ -30,7 +32,7 @@ const e1 = mk('e1', 1, { title: 'Epic one', typeId: 't-epic' })
 const e2 = mk('e2', 2, { title: 'Epic two', typeId: 't-epic' })
 const s1 = mk('s1', 3, { title: 'Story one', typeId: 't-story', parentId: 'e1' })
 const s2 = mk('s2', 4, { title: 'Story two', typeId: 't-story', parentId: 'e1' })
-const sub1 = mk('sub1', 5, { title: 'Login sub', typeId: 't-sub', parentId: 's1', status: 'done' })
+const sub1 = mk('sub1', 5, { title: 'Login sub', typeId: 't-sub', parentId: 's1', statusId: 'st-done', statusCategory: 'done' })
 const t1 = mk('t1', 6, { title: 'Root task', typeId: 't-task' })
 const ALL = [e1, e2, s1, s2, sub1, t1]
 
@@ -74,6 +76,7 @@ beforeEach(() => {
   localStorage.clear()
   fakeTree.reset()
   vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
+  vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue([])
   vi.mocked(api.updateIssue).mockImplementation(async (id, changes) => ({ ...ALL.find((i) => i.id === id)!, ...(changes as Partial<Issue>) }))

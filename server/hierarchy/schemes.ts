@@ -35,7 +35,7 @@ type SchemeRow = typeof hierarchyScheme.$inferSelect
 const notFound = () => new HierarchyRuleError('Not found', { status: 404 })
 
 /** At most five names, then ", and N more". */
-function nameList(names: string[]): string {
+export function nameList(names: string[]): string {
   const shown = names.slice(0, 5)
   const more = names.length - shown.length
   return `${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}`

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { computeRollups } from '../../../shared/rollup.ts'
 import type { Issue } from '../../../shared/issue.ts'
-import { ada, makeIssue, otherScheme, scheme, users } from '../../test/fixtures'
+import { ada, makeIssue, otherScheme, scheme, users, workflow } from '../../test/fixtures'
 import { EMPTY_LIST_QUERY } from './listQuery'
 import { buildListRows, type BuildListRowsInput, type ListIssueRow, type ListRow } from './listRows'
 
@@ -17,6 +17,7 @@ function build(issues: Issue[], o: Partial<BuildListRowsInput> = {}) {
     issues,
     hierarchies: [scheme, otherScheme],
     users,
+    workflows: [workflow],
     rollups: computeRollups(issues),
     query: EMPTY_LIST_QUERY,
     currentUserId: ada.id,

@@ -8,7 +8,7 @@ import type { Issue } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
-import { api, body, closeDatabase, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createProject } from '../test/project-helpers.ts'
 import { freeScheme, typeIds } from '../test/scheme-helpers.ts'
 import { expectTreeConsistent, getHierarchy, send, withTreePaths } from '../test/tree-helpers.ts'
@@ -22,6 +22,7 @@ let projectId = ''
 const branchRoots: string[] = []
 const chains: string[][] = []
 const measured: Record<string, number> = {}
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
 
 async function median(run: () => Promise<void>): Promise<number> {
   await run() // warm-up
@@ -36,6 +37,7 @@ async function median(run: () => Promise<void>): Promise<number> {
 
 beforeAll(async () => {
   await resetDatabase()
+  statusIds = await defaultStatusIds()
   ;({ cookie } = await signUp())
   const scheme = await freeScheme(cookie, { name: 'Perf' })
   const taskId = typeIds(await getHierarchy(cookie, scheme.id)).Task
@@ -48,7 +50,7 @@ beforeAll(async () => {
   const row = (title: string, parentId: string | null) => {
     const id = crypto.randomUUID()
     rank = rankBetween(rank, null)
-    rows.push({ id, projectId, number: rows.length + 1, title, typeId: taskId, parentId, sectionId: parentId ? null : sectionId, rank, status: rows.length % 3 === 0 ? 'done' : 'todo', estimate: rows.length % 5 })
+    rows.push({ id, projectId, number: rows.length + 1, title, typeId: taskId, parentId, sectionId: parentId ? null : sectionId, rank, ...(rows.length % 3 === 0 ? { statusId: statusIds.done, completedAt: new Date() } : { statusId: statusIds.todo }), estimate: rows.length % 5 })
     return id
   }
   for (let b = 0; b < BRANCHES; b += 1) {

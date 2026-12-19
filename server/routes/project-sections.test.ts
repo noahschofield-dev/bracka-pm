@@ -11,6 +11,7 @@ import {
   defaultProjectId,
   defaultSectionId,
   defaultTypeIds,
+  defaultStatusIds,
   resetDatabase,
   signUp,
 } from '../test/helpers.ts'
@@ -25,7 +26,11 @@ import {
 } from '../test/project-helpers.ts'
 import { createIssue, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterAll(closeDatabase)
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000'
@@ -337,7 +342,7 @@ describe('E14: deleting a section under concurrency', () => {
     }
     for (let i = 0; i < 3; i++) {
       jobs.push(
-        api('/api/issues/bulk', { ...send('POST', { ids: seeded.map((s) => s.id), status: 'in_progress' }), cookie }),
+        api('/api/issues/bulk', { ...send('POST', { ids: seeded.map((s) => s.id), statusId: statusIds.in_progress }), cookie }),
       )
     }
     const results = await Promise.all(jobs)

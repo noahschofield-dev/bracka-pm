@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../lib/api'
-import { otherProject, otherScheme, project, scheme } from '../../test/fixtures'
+import { otherProject, otherScheme, project, scheme, workflow } from '../../test/fixtures'
 import * as api from './api'
 import ProjectModal from './ProjectModal'
 
@@ -52,7 +52,7 @@ describe('ProjectModal: hierarchy scheme', () => {
   })
 
   it('S2: while the schemes load it shows "Loading hierarchies…", not the failure hint', () => {
-    render(<ProjectModal open mode={{ kind: 'add' }} schemes={null} schemesLoading onClose={() => {}} onSaved={() => {}} />)
+    render(<ProjectModal open mode={{ kind: 'add' }} schemes={null} schemesLoading workflows={[workflow]} onClose={() => {}} onSaved={() => {}} />)
     expect(screen.getByText('Loading hierarchies…')).toBeInTheDocument()
     expect(screen.queryByText(/couldn't be loaded/)).not.toBeInTheDocument()
   })

@@ -7,12 +7,16 @@ import type { Project } from '../../shared/project.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable, projectSection } from '../db/schema.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultSchemeId, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultSchemeId, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { addToProject, archiveProject, createProject, listProjects, patchProject, switchScheme } from '../test/project-helpers.ts'
 import { addType, copyOfDefault, flatScheme, freeScheme, levelIds, mapByName, typeIds, updateScheme } from '../test/scheme-helpers.ts'
 import { createIssue, getHierarchy, listIssues, send, withTreePaths, type ErrBody } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterAll(closeDatabase)
 
 const UNKNOWN = '00000000-0000-4000-8000-000000000000'
@@ -419,7 +423,7 @@ describe('E27: switching while other writes happen', () => {
     const calls: Promise<Response>[] = []
     for (let i = 0; i < 6; i++) {
       calls.push(api('/api/issues', { ...send('POST', { projectId: ops.id, title: `Created ${i}` }), cookie }))
-      calls.push(api('/api/issues/bulk', { ...send('POST', { ids: [t.epic.id, t.s1.id, t.s2.id, t.sub.id], status: i % 2 ? 'done' : 'in_progress' }), cookie }))
+      calls.push(api('/api/issues/bulk', { ...send('POST', { ids: [t.epic.id, t.s1.id, t.s2.id, t.sub.id], statusId: i % 2 ? statusIds.done : statusIds.in_progress }), cookie }))
       if (i === 2) calls.push(switchScheme(cookie, ops.id, { schemeId: copy.id, typeMap }))
     }
     const results = await Promise.all(calls)
@@ -447,7 +451,7 @@ describe('E28: switching a large project', () => {
     const next = () => (rank = rankBetween(rank, null))
     const rowFor = (title: string, typeId: string, parentId: string | null) => {
       const id = crypto.randomUUID()
-      rows.push({ id, projectId: ops.id, number: rows.length + 1, title, typeId, parentId, sectionId: parentId ? null : section.id, rank: next() })
+      rows.push({ id, projectId: ops.id, number: rows.length + 1, title, typeId, parentId, sectionId: parentId ? null : section.id, rank: next(), statusId: statusIds.todo })
       return id
     }
     const epics: string[] = []

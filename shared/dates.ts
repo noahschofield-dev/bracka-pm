@@ -1,6 +1,6 @@
 // Date-only values ("YYYY-MM-DD") with no time zone. Never use toISOString() for these:
 // it shifts the day for people west or east of UTC. Use these helpers instead.
-import type { IssueStatus } from './issue.ts'
+import type { StatusCategory } from './workflow.ts'
 
 export function isDateOnly(s: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
@@ -27,8 +27,8 @@ export function todayDateOnly(now: Date = new Date()): string {
   return toDateOnly(now)
 }
 
-export function isOverdue(dueDate: string | null, status: IssueStatus, today: string): boolean {
-  return dueDate !== null && dueDate < today && status !== 'done'
+export function isOverdue(dueDate: string | null, category: StatusCategory, today: string): boolean {
+  return dueDate !== null && dueDate < today && category !== 'done'
 }
 
 /** The Sunday of the Monday-to-Sunday week that contains `today` (a Sunday returns itself). */

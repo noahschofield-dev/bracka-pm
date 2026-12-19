@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react'
 import type { Hierarchy } from '../../../shared/hierarchy.ts'
 import type { Issue, IssueUpdate } from '../../../shared/issue.ts'
 import type { UserSummary } from '../../../shared/user.ts'
+import type { Workflow } from '../../../shared/workflow.ts'
 import type { ListColumnId } from './listColumns'
 
 export interface ListCellActions {
@@ -34,6 +35,10 @@ export interface ListCellActions {
 export interface ListCellState {
   issuesById: Map<string, Issue>
   hierarchy: Hierarchy | null
+  /** Every workflow, or null while loading or when they couldn't be loaded. */
+  workflows: Workflow[] | null
+  /** The workflows are still loading (null with no error), so missing statuses aren't a failure yet. */
+  workflowsLoading?: boolean
   users: UserSummary[] | null
   labels: string[]
   currentUser: UserSummary | null

@@ -1,11 +1,12 @@
-import { ISSUE_STATUSES, ISSUE_STATUS_LABELS, type IssueStatus } from '../../../../shared/issue.ts'
+import { useMemo } from 'react'
+import StatusBadge, { StatusDot } from '../../workflows/StatusBadge'
+import { workflowOfStatus } from '../../workflows/workflows'
 import { OptionSelect } from '../../issues/fields'
+import { useListStore } from '../listStore'
 import CellDisplay from './CellDisplay'
 import CellEditor from './CellEditor'
 import { cellKey, focusCell, useIsEditing } from './cellUtils'
 import type { CellProps, IssueCellProps } from './types'
-
-const OPTIONS = ISSUE_STATUSES.map((value) => ({ value, label: ISSUE_STATUS_LABELS[value] }))
 
 export default function StatusCell({ row, store }: CellProps) {
   if (row.kind !== 'issue') return null
@@ -14,24 +15,38 @@ export default function StatusCell({ row, store }: CellProps) {
 
 function IssueStatus({ row, store }: IssueCellProps) {
   const editing = useIsEditing(row, store, 'status')
-  if (!editing) {
-    const label = ISSUE_STATUS_LABELS[row.status]
+  const workflows = useListStore(store, (s) => s.workflows)
+  const loading = useListStore(store, (s) => s.workflowsLoading ?? false)
+  // The choices are the statuses of the row's own workflow, which may not be the open project's.
+  const options = useMemo(
+    () =>
+      workflowOfStatus(workflows, row.statusId)?.statuses.map((status) => ({
+        value: status.id,
+        label: status.name,
+        icon: <StatusDot color={status.color} />,
+      })) ?? null,
+    [workflows, row.statusId],
+  )
+  if (!editing || !options) {
     return (
-      <CellDisplay row={row} store={store} column="status" valueText={label}>
-        <span className="list-cell__text">{label}</span>
+      <CellDisplay row={row} store={store} column="status" valueText={row.statusName}
+        disabled={!options}
+        title={options ? undefined : loading ? 'Loading statuses…' : "Statuses couldn't be loaded"}
+      >
+        <StatusBadge name={row.statusName} color={row.statusColor} />
       </CellDisplay>
     )
   }
   const id = `list-status-${row.id}`
-  function choose(status: IssueStatus) {
+  function choose(statusId: string) {
     const { actions } = store.get()
     actions.stopEdit()
     focusCell(cellKey(row.id, 'status'))
-    if (status !== row.status) void actions.updateIssue(row.id, { status }, 'status')
+    if (statusId !== row.statusId) void actions.updateIssue(row.id, { statusId }, 'status')
   }
   return (
     <CellEditor id={id} label={`Status of ${row.code}`} onCancel={() => store.get().actions.stopEdit()} returnFocusTo={cellKey(row.id, 'status')}>
-      <OptionSelect id={id} options={OPTIONS} value={row.status} onChange={choose} />
+      <OptionSelect id={id} options={options} value={row.statusId} onChange={choose} />
     </CellEditor>
   )
 }

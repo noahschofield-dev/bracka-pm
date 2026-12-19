@@ -5,11 +5,12 @@ import { MemoryRouter, useLocation, useNavigationType } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
 import * as hierarchyApi from '../features/hierarchy/api'
+import * as workflowsApi from '../features/workflows/api'
 import * as api from '../features/issues/api'
 import * as usersApi from '../features/users/api'
 import { ApiError } from '../lib/api'
 import { CurrentProjectContext, ProjectsContext } from '../features/projects/projectsContext'
-import { bob, makeIssue, project, scheme, users } from '../test/fixtures'
+import { bob, makeIssue, otherWorkflow, project, scheme, users, workflow } from '../test/fixtures'
 import { fakeTree } from '../test/fakeListTreeControls'
 import ListPage from './ListPage'
 
@@ -17,6 +18,7 @@ vi.mock('../features/list/ListTree', async () => await import('../test/fakeListT
 vi.mock('../features/issues/fields', async () => await import('../test/fakeFields'))
 vi.mock('../features/issues/api')
 vi.mock('../features/hierarchy/api')
+vi.mock('../features/workflows/api')
 vi.mock('../features/users/api')
 
 const SESSION = vi.hoisted(() => ({ data: { user: { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com' } } }))
@@ -28,7 +30,7 @@ const e1 = mk('e1', 1, { title: 'Epic one', typeId: 't-epic', priority: 'high' }
 const e2 = mk('e2', 2, { title: 'Epic two', typeId: 't-epic' })
 const s1 = mk('s1', 3, { title: 'Story one', typeId: 't-story', parentId: 'e1' })
 const s2 = mk('s2', 4, { title: 'Story two', typeId: 't-story', parentId: 'e1' })
-const sub1 = mk('sub1', 5, { title: 'Login sub', typeId: 't-sub', parentId: 's1', status: 'done' })
+const sub1 = mk('sub1', 5, { title: 'Login sub', typeId: 't-sub', parentId: 's1', statusId: 'st-done', statusCategory: 'done' })
 const t1 = mk('t1', 6, { title: 'Root task', typeId: 't-task' })
 const ALL = [e1, e2, s1, s2, sub1, t1]
 
@@ -84,6 +86,7 @@ beforeEach(() => {
   localStorage.clear()
   fakeTree.reset()
   vi.mocked(hierarchyApi.listSchemes).mockResolvedValue([scheme])
+  vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow])
   vi.mocked(usersApi.listUsers).mockResolvedValue(users)
   vi.mocked(api.listLabels).mockResolvedValue(['Backend'])
   vi.mocked(api.updateIssue).mockImplementation(async (id, changes) => ({
@@ -120,7 +123,7 @@ describe('ListPage: loading, errors, empty', () => {
   })
 
   it('E84: a filter matching nothing shows the message; Clear filters clears q and filters but keeps the sort', async () => {
-    await renderPage('/list?q=zzznothing&status=done&sort=key&dir=desc')
+    await renderPage('/list?q=zzznothing&status=st-done&sort=key&dir=desc')
     expect(screen.getByText('No issues match your search and filters.')).toBeInTheDocument()
     const clear = screen.getAllByRole('button', { name: 'Clear filters' })
     await userEvent.click(clear[clear.length - 1])
@@ -211,13 +214,22 @@ describe('ListPage: tree and expansion', () => {
   })
 
   it('E85: opening a URL restores the toolbar and the rows', async () => {
-    await renderPage('/list?status=done&sort=key&dir=desc')
-    expect(Array.from((tb('Status') as HTMLSelectElement).selectedOptions).map((o) => o.value)).toEqual(['done'])
+    await renderPage('/list?status=st-done&sort=key&dir=desc')
+    expect(Array.from((tb('Status') as HTMLSelectElement).selectedOptions).map((o) => o.value)).toEqual(['st-done'])
     expect((tb('Sort by') as HTMLSelectElement).value).toBe('key')
     expect(screen.getByRole('button', { name: 'Sort direction: descending' })).toBeEnabled()
     // Done issue 5 with its ancestors, expanded.
     expect(rowIds()).toEqual(['e1', 's1', 'sub1', 'add:s1', 'add:e1', 'add:root'])
     expect(fakeTree.props().sortActive).toBe(true)
+  })
+
+  it('R3: a status id from a workflow the list does not offer is ignored (no hidden filter)', async () => {
+    vi.mocked(workflowsApi.listWorkflows).mockResolvedValue([workflow, otherWorkflow])
+    await renderPage('/list?status=st2-published')
+    expect(Array.from((tb('Status') as HTMLSelectElement).selectedOptions)).toEqual([])
+    expect(rowIds()).toContain('e1')
+    expect(rowIds()).toContain('t1')
+    expect(screen.queryByText(/No issues match/)).toBeNull()
   })
 
   it('E85: typing in Search updates q in the URL after 250ms, with replace', async () => {
@@ -239,7 +251,7 @@ describe('ListPage: inline editing', () => {
     vi.mocked(api.updateIssue).mockReturnValue(new Promise((_, r) => (reject = r)))
     await userEvent.click(within(row('t1')).getByRole('button', { name: /Edit status for BRK-6/ }))
     await userEvent.selectOptions(screen.getByLabelText('Status of BRK-6'), 'Done')
-    expect(api.updateIssue).toHaveBeenCalledWith('t1', { status: 'done' })
+    expect(api.updateIssue).toHaveBeenCalledWith('t1', { statusId: 'st-done' })
     expect(within(row('t1')).getByRole('button', { name: 'Edit status for BRK-6, currently Done' })).toBeInTheDocument()
     await act(async () => reject(new ApiError('Nope, not allowed', 400)))
     expect(within(row('t1')).getByRole('button', { name: 'Edit status for BRK-6, currently To do' })).toBeInTheDocument()
@@ -285,7 +297,7 @@ describe('ListPage: inline editing', () => {
   })
 
   it('E60: an edited row that no longer matches the filters stays until the query changes', async () => {
-    await renderPage('/list?status=todo')
+    await renderPage('/list?status=st-todo')
     expect(queryRow('t1')).not.toBeNull()
     await userEvent.click(within(row('t1')).getByRole('button', { name: /Edit status/ }))
     await userEvent.selectOptions(screen.getByLabelText('Status of BRK-6'), 'Done')
@@ -583,13 +595,13 @@ describe('ListPage: selection and bulk', () => {
     await renderPage()
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select BRK-1' }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select BRK-6' }))
-    vi.mocked(api.bulkUpdateIssues).mockResolvedValue([{ ...e1, status: 'done' }, { ...t1, status: 'done' }])
+    vi.mocked(api.bulkUpdateIssues).mockResolvedValue([{ ...e1, statusId: 'st-done', statusCategory: 'done' }, { ...t1, statusId: 'st-done', statusCategory: 'done' }])
     await userEvent.click(screen.getByRole('button', { name: 'Edit issues' }))
     const dialog = screen.getByRole('dialog', { name: 'Edit 2 issues' })
     await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Change status' }))
     await userEvent.selectOptions(within(dialog).getByLabelText('Status'), 'Done')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 issues' }))
-    expect(api.bulkUpdateIssues).toHaveBeenCalledWith({ ids: ['e1', 't1'], status: 'done' })
+    expect(api.bulkUpdateIssues).toHaveBeenCalledWith({ ids: ['e1', 't1'], statusId: 'st-done' })
     await waitFor(() => expect(status()).toContain('Updated 2 issues.'))
     expect(dialog).toHaveAttribute('aria-hidden', 'true')
     expect(within(row('t1')).getByRole('button', { name: /Edit status for BRK-6, currently Done/ })).toBeInTheDocument()

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ada, bob, scheme, users } from '../../test/fixtures'
+import { ada, bob, scheme, users, workflow } from '../../test/fixtures'
 import { DEFAULT_COLUMN_STATE } from './listColumns'
 import { EMPTY_LIST_QUERY, type ListQuery } from './listQuery'
 import ListToolbar from './ListToolbar'
@@ -16,6 +16,7 @@ function setup(query: Partial<ListQuery> = {}, props: Partial<React.ComponentPro
       query={full}
       onChange={onChange}
       hierarchies={[scheme]}
+      workflows={[workflow]}
       users={users}
       labels={['Backend', 'Frontend']}
       currentUser={ada}
@@ -72,6 +73,7 @@ describe('ListToolbar search', () => {
         query={{ ...query, q: '' }}
         onChange={onChange}
         hierarchies={[scheme]}
+        workflows={[workflow]}
         users={users}
         labels={[]}
         currentUser={ada}
@@ -95,7 +97,7 @@ describe('ListToolbar filters', () => {
     await pick('Type', 'Story')
     expect(onChange).toHaveBeenLastCalledWith({ ...EMPTY_LIST_QUERY, types: ['t-story'] })
     await pick('Status', 'Done')
-    expect(onChange).toHaveBeenLastCalledWith({ ...EMPTY_LIST_QUERY, statuses: ['done'] })
+    expect(onChange).toHaveBeenLastCalledWith({ ...EMPTY_LIST_QUERY, statuses: ['st-done'] })
     await pick('Assignee', 'Me')
     expect(onChange).toHaveBeenLastCalledWith({ ...EMPTY_LIST_QUERY, assignees: ['me'] })
     await pick('Priority', 'High')
@@ -158,7 +160,7 @@ describe('ListToolbar sort, clear and expand', () => {
     expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
     none.unmount()
     const { onChange } = setup(
-      { q: 'x', statuses: ['done'], labels: ['a'], due: 'week', sort: 'key', dir: 'desc' },
+      { q: 'x', statuses: ['st-done'], labels: ['a'], due: 'week', sort: 'key', dir: 'desc' },
       { filtered: true },
     )
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))

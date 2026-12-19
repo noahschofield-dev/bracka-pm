@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue, MoveToProjectBody } from '../../../shared/issue.ts'
 import type { Project } from '../../../shared/project.ts'
 import { ApiError } from '../../lib/api'
-import { makeIssue, otherProject, otherScheme, project, scheme } from '../../test/fixtures'
+import { makeIssue, otherProject, otherScheme, project, scheme, workflow } from '../../test/fixtures'
 import MoveToProjectModal from './MoveToProjectModal'
 
 vi.mock('./fields', async () => await import('../../test/fakeFields'))
@@ -25,6 +25,7 @@ function setup(issue: Issue | null, props: Props = {}, onMove = vi.fn<(body: Mov
       issues={issues}
       projects={[project, same, phased]}
       schemes={[scheme, otherScheme]}
+      workflows={[workflow]}
       onClose={vi.fn()}
       onMove={onMove}
       {...props}
@@ -138,11 +139,11 @@ describe('MoveToProjectModal across schemes', () => {
 
   it('R3: the suggestion appears when the schemes arrive after the dialog opened', () => {
     const view = render(
-      <MoveToProjectModal open issue={epic} issues={issues} projects={[project, phased]} schemes={null} onClose={vi.fn()} onMove={vi.fn()} />,
+      <MoveToProjectModal open issue={epic} issues={issues} projects={[project, phased]} schemes={null} workflows={[workflow]} onClose={vi.fn()} onMove={vi.fn()} />,
     )
     expect(screen.getByText("Issue types couldn't be loaded.")).toBeInTheDocument()
     view.rerender(
-      <MoveToProjectModal open issue={epic} issues={issues} projects={[project, phased]} schemes={[scheme, otherScheme]} onClose={vi.fn()} onMove={vi.fn()} />,
+      <MoveToProjectModal open issue={epic} issues={issues} projects={[project, phased]} schemes={[scheme, otherScheme]} workflows={[workflow]} onClose={vi.fn()} onMove={vi.fn()} />,
     )
     expect(screen.getByLabelText('Task (1 issue)')).toHaveValue('t2-task')
     expect(screen.getByLabelText('Epic (1 issue)')).toHaveValue('')
@@ -150,7 +151,7 @@ describe('MoveToProjectModal across schemes', () => {
 
   it('R3: reopening the dialog shows the suggestion again and drops the earlier choices', async () => {
     const user = userEvent.setup()
-    const props = { issue: epic, issues, projects: [project, phased], schemes: [scheme, otherScheme], onClose: vi.fn(), onMove: vi.fn() }
+    const props = { issue: epic, issues, projects: [project, phased], schemes: [scheme, otherScheme], workflows: [workflow], onClose: vi.fn(), onMove: vi.fn() }
     const view = render(<MoveToProjectModal open {...props} />)
     await user.selectOptions(screen.getByLabelText('Epic (1 issue)'), 't2-phase')
     await user.selectOptions(screen.getByLabelText('Task (1 issue)'), 't2-phase')

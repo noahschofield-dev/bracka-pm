@@ -1,12 +1,16 @@
 // GET /api/issues/:id/subtree: E12 to E15 of "Fast trees and conversions" (Phase 3 of "Flexible hierarchy").
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Issue } from '../../shared/issue.ts'
-import { api, body, closeDatabase, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { archiveProject } from '../test/project-helpers.ts'
 import { createIssue, expectTreeConsistent, send, type ErrBody } from '../test/tree-helpers.ts'
 import { defaultProjectId } from '../test/helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
@@ -19,9 +23,9 @@ async function tree(cookie: string) {
   const ids = await defaultTypeIds()
   const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic })
   const s1 = await createIssue(cookie, { title: 'S1', parentId: epic.id, estimate: 2 })
-  const s2 = await createIssue(cookie, { title: 'S2', parentId: epic.id, status: 'done', estimate: 3 })
+  const s2 = await createIssue(cookie, { title: 'S2', parentId: epic.id, statusId: statusIds.done, estimate: 3 })
   const s3 = await createIssue(cookie, { title: 'S3', parentId: epic.id })
-  const a1 = await createIssue(cookie, { title: 'Sub 1a', parentId: s1.id, status: 'done', estimate: 1 })
+  const a1 = await createIssue(cookie, { title: 'Sub 1a', parentId: s1.id, statusId: statusIds.done, estimate: 1 })
   const b1 = await createIssue(cookie, { title: 'Sub 1b', parentId: s1.id })
   const a3 = await createIssue(cookie, { title: 'Sub 3a', parentId: s3.id })
   const moved = await api(`/api/issues/${s3.id}/move`, { ...send('POST', { beforeId: s1.id }), cookie })

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { isValidRank } from '../../shared/rank.ts'
 import { DEFAULT_HIERARCHY, DEFAULT_SCHEME_NAME } from '../hierarchy/defaults.ts'
 import { DEFAULT_PROJECT } from '../projects/defaults.ts'
+import { DEFAULT_STATUSES, DEFAULT_WORKFLOW_NAME } from '../workflows/defaults.ts'
 import { assertTestDatabaseName, databaseName, resolveTestEnv } from '../test/test-database.ts'
 
 const folder = join(process.cwd(), 'server/db/migrations')
@@ -577,7 +578,8 @@ describe('migrations 0016 to 0018 (issue path and depth)', () => {
     await insert(ops, 4, 'O4', o1)
 
     const before = (await c.query(`SELECT to_jsonb(t) AS row FROM issue t ORDER BY title`)).rows.map((r) => r.row)
-    await applyRange(c, 16, journal.entries.length)
+    // Stops at 0018: from 0019 on, issues have a status_id column (workflows).
+    await applyRange(c, 16, 19)
 
     const after = (await c.query(`SELECT to_jsonb(t) - 'depth' - 'path' AS row FROM issue t ORDER BY title`)).rows.map((r) => r.row)
     expect(after).toEqual(before)
@@ -613,7 +615,8 @@ describe('migrations 0016 to 0018 (issue path and depth)', () => {
 
   it('E3: a parent_id without its path, a wrong depth, or a path that does not end in the parent is refused', async () => {
     const c = await reset()
-    await applyRange(c, 0, journal.entries.length)
+    // Stops at 0018: from 0019 on, issues need a status_id (workflows).
+    await applyRange(c, 0, 19)
     const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
     const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
     const section = (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [brk])).rows[0].id as string
@@ -636,5 +639,110 @@ describe('migrations 0016 to 0018 (issue path and depth)', () => {
     await expect(c.query(`UPDATE issue SET parent_id = NULL WHERE id = $1`, [child])).rejects.toThrow(/issue_path_/)
     // a consistent write is fine
     await c.query(`UPDATE issue SET parent_id = $1, path = $2::uuid[], depth = 1 WHERE id = $3`, [other, [other], child])
+  }, 60_000)
+})
+
+describe('migrations 0019 to 0021 (workflows)', () => {
+  const tags = journal.entries.map((e) => e.tag)
+
+  it('the journal lists 0019 (generated), 0020_seed_default_workflow (custom) and 0021 (generated) in order', () => {
+    expect(tags[19]).toMatch(/^0019_/)
+    expect(tags[20]).toBe('0020_seed_default_workflow')
+    expect(tags[21]).toMatch(/^0021_/)
+  })
+
+  async function seedBefore(c: Client, withIssues: boolean) {
+    await applyRange(c, 0, 19)
+    if (!withIssues) return null
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const ops = (
+      await c.query(`INSERT INTO project (name, key, icon, color, archived_at, scheme_id) VALUES ('Operations','OPS','folder','#4f46e5', now(), (SELECT id FROM hierarchy_scheme WHERE is_default)) RETURNING id`)
+    ).rows[0].id as string
+    const opsSection = (await c.query(`INSERT INTO project_section (project_id, name, position) VALUES ($1,'Main',0) RETURNING id`, [ops])).rows[0].id as string
+    const brkSection = (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [brk])).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    let n = 0
+    const insert = async (project: string, section: string, title: string, status: string) =>
+      c.query(
+        `INSERT INTO issue (project_id, number, title, type_id, rank, section_id, status, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'2025-01-01T10:00:00Z','2025-01-02T10:00:00Z')`,
+        [project, ++n, title, typeId, `a${n}`, section, status],
+      )
+    await insert(brk, brkSection, 'B todo', 'todo')
+    await insert(brk, brkSection, 'B progress', 'in_progress')
+    await insert(brk, brkSection, 'B done', 'done')
+    await insert(ops, opsSection, 'O todo', 'todo')
+    await insert(ops, opsSection, 'O done', 'done')
+    return { brk, ops }
+  }
+
+  it('E1: items in all three statuses in two projects (one archived) -> one default workflow, matching statuses, completed_at = updated_at for done items, every other value unchanged', async () => {
+    const c = await reset()
+    await seedBefore(c, true)
+    const before = (await c.query(`SELECT to_jsonb(t) AS row FROM issue t ORDER BY title`)).rows.map((r) => r.row)
+    const projectsBefore = (await c.query(`SELECT to_jsonb(t) - 'workflow_id' AS row FROM project t ORDER BY key`)).rows.map((r) => r.row)
+    await applyRange(c, 19, journal.entries.length)
+
+    const workflows = (await c.query(`SELECT id, name, is_default FROM workflow`)).rows
+    expect(workflows).toHaveLength(1)
+    expect(workflows[0]).toMatchObject({ name: 'Default', is_default: true })
+    const statuses = (await c.query(`SELECT name, category, color, position FROM workflow_status ORDER BY position`)).rows
+    expect(statuses).toEqual([
+      { name: 'To do', category: 'todo', color: '#475569', position: 0 },
+      { name: 'In progress', category: 'in_progress', color: '#2563eb', position: 1 },
+      { name: 'Done', category: 'done', color: '#16a34a', position: 2 },
+    ])
+    const projects = (await c.query(`SELECT workflow_id FROM project`)).rows
+    expect(projects).toHaveLength(2)
+    expect(projects.every((p) => p.workflow_id === workflows[0].id)).toBe(true)
+
+    const rows = (
+      await c.query(`SELECT i.title, i.status::text AS old, s.category::text AS category, i.completed_at, i.updated_at FROM issue i JOIN workflow_status s ON s.id = i.status_id ORDER BY i.title`)
+    ).rows
+    expect(rows).toHaveLength(5)
+    for (const row of rows) {
+      expect(row.category).toBe(row.old)
+      if (row.old === 'done') expect(row.completed_at.toISOString()).toBe(row.updated_at.toISOString())
+      else expect(row.completed_at).toBeNull()
+    }
+    const after = (await c.query(`SELECT to_jsonb(t) - 'status_id' - 'completed_at' AS row FROM issue t ORDER BY title`)).rows.map((r) => r.row)
+    expect(after).toEqual(before)
+    const projectsAfter = (await c.query(`SELECT to_jsonb(t) - 'workflow_id' AS row FROM project t ORDER BY key`)).rows.map((r) => r.row)
+    expect(projectsAfter).toEqual(projectsBefore)
+  }, 60_000)
+
+  it('E2: no issues -> the same workflow, and the seed matches DEFAULT_WORKFLOW_NAME and DEFAULT_STATUSES', async () => {
+    const c = await reset()
+    await seedBefore(c, false)
+    await applyRange(c, 19, journal.entries.length)
+    const workflows = (await c.query(`SELECT id, name, is_default FROM workflow`)).rows
+    expect(workflows).toHaveLength(1)
+    expect(workflows[0].name).toBe(DEFAULT_WORKFLOW_NAME)
+    expect(workflows[0].is_default).toBe(true)
+    const statuses = (await c.query(`SELECT name, category, color FROM workflow_status ORDER BY position`)).rows
+    expect(statuses).toEqual(DEFAULT_STATUSES.map((s) => ({ name: s.name, category: s.category, color: s.color })))
+    expect((await c.query(`SELECT workflow_id FROM project WHERE key = 'BRK'`)).rows[0].workflow_id).toBe(workflows[0].id)
+    expect((await c.query(`SELECT count(*)::int AS n FROM issue`)).rows[0].n).toBe(0)
+  }, 60_000)
+
+  it('E3: afterwards a project without a workflow, an issue without a status, and deleting a workflow or status in use are refused', async () => {
+    const c = await reset()
+    await seedBefore(c, true)
+    await applyRange(c, 19, journal.entries.length)
+    await expect(
+      c.query(`INSERT INTO project (name, key, icon, color, scheme_id) VALUES ('NoWf','NWF','folder','#4f46e5', (SELECT id FROM hierarchy_scheme WHERE is_default))`),
+    ).rejects.toThrow(/workflow_id/)
+    const brk = (await c.query(`SELECT id FROM project WHERE key = 'BRK'`)).rows[0].id as string
+    const typeId = (await c.query(`SELECT id FROM issue_type WHERE name = 'Task'`)).rows[0].id as string
+    const section = (await c.query(`SELECT id FROM project_section WHERE project_id = $1`, [brk])).rows[0].id as string
+    await expect(
+      c.query(`INSERT INTO issue (project_id, number, title, type_id, rank, section_id) VALUES ($1, 99, 'T', $2, 'zz', $3)`, [brk, typeId, section]),
+    ).rejects.toThrow(/status_id/)
+    await expect(c.query(`DELETE FROM workflow`)).rejects.toThrow(/foreign key/)
+    await expect(c.query(`DELETE FROM workflow_status WHERE category = 'todo'`)).rejects.toThrow(/foreign key/)
+    const spare = (await c.query(`INSERT INTO workflow (name) VALUES ('Spare') RETURNING id`)).rows[0].id as string
+    await c.query(`INSERT INTO workflow_status (workflow_id, name, category, color, position) VALUES ($1,'X','todo','#000000',0)`, [spare])
+    await c.query(`DELETE FROM workflow WHERE id = $1`, [spare])
+    expect((await c.query(`SELECT count(*)::int AS n FROM workflow_status WHERE name = 'X'`)).rows[0].n).toBe(0)
+    expect((await c.query(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'issue' AND column_name = 'status'`)).rows[0].n).toBe(1)
   }, 60_000)
 })

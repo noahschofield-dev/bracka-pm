@@ -1,13 +1,17 @@
 import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import type { Hierarchy } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
 import { createIssue, getHierarchy, hierarchyPath, listIssues, send, type ErrBody, expectTreeConsistent } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
@@ -232,10 +236,10 @@ describe('E39-E41: reads and roll-ups', () => {
   it('E41: roll-ups count descendants at every depth, not the parent itself', async () => {
     const { cookie } = await signUp()
     const ids = await defaultTypeIds()
-    const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic, status: 'done' })
-    const doneStory = await createIssue(cookie, { title: 'Done story', parentId: epic.id, status: 'done' })
+    const epic = await createIssue(cookie, { title: 'Epic', typeId: ids.Epic, statusId: statusIds.done })
+    const doneStory = await createIssue(cookie, { title: 'Done story', parentId: epic.id, statusId: statusIds.done })
     await createIssue(cookie, { title: 'Open story', parentId: epic.id })
-    const s1 = await createIssue(cookie, { title: 'S1', parentId: doneStory.id, status: 'done' })
+    const s1 = await createIssue(cookie, { title: 'S1', parentId: doneStory.id, statusId: statusIds.done })
     await createIssue(cookie, { title: 'S2', parentId: doneStory.id })
 
     const all = await listIssues(cookie)

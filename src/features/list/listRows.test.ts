@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { computeRollups } from '../../../shared/rollup.ts'
 import type { Issue } from '../../../shared/issue.ts'
-import { hierarchy, makeIssue, users, ada, bob } from '../../test/fixtures'
+import { hierarchy, makeIssue, users, ada, bob, workflow } from '../../test/fixtures'
 import { EMPTY_LIST_QUERY, type ListQuery } from './listQuery'
 import {
   buildListRows,
@@ -29,6 +29,7 @@ function build(issues: Issue[], o: Partial<BuildListRowsInput> = {}) {
     issues,
     hierarchies: [hierarchy],
     users,
+    workflows: [workflow],
     rollups: computeRollups(issues),
     query: EMPTY_LIST_QUERY,
     currentUserId: ada.id,
@@ -96,13 +97,13 @@ describe('buildListRows: tree', () => {
 
   it('fills row fields: type, assignee name, unknown user, progress, estimate rollup, overdue', () => {
     const epic = mk('E', { typeId: 't-epic', assigneeId: bob.id })
-    const s = mk('S', { typeId: 't-story', parentId: epic.id, status: 'done', estimate: 3, dueDate: '2026-12-01' })
+    const s = mk('S', { typeId: 't-story', parentId: epic.id, statusId: 'st-done', statusCategory: 'done', estimate: 3, dueDate: '2026-12-01' })
     const t = mk('T', { typeId: 't-task', assigneeId: 'ghost', dueDate: '2026-12-01' })
     const odd = mk('Odd', { typeId: 'nope' })
     const { rows } = build([epic, s, t, odd])
     const byId = new Map(issueRows(rows).map((r) => [r.id, r]))
     expect(byId.get(epic.id)).toMatchObject({ code: `BRK-${epic.number}`, typeName: 'Epic', assigneeName: 'Bob Byron', canHaveChildren: true, progress: { done: 1, total: 1 }, estimateRollup: 3 })
-    expect(byId.get(s.id)).toMatchObject({ status: 'done', overdue: false, canHaveChildren: true, progress: null })
+    expect(byId.get(s.id)).toMatchObject({ statusId: 'st-done', statusCategory: 'done', overdue: false, canHaveChildren: true, progress: null })
     expect(byId.get(t.id)).toMatchObject({ assigneeName: 'Unknown user', overdue: true })
     expect(byId.get(odd.id)).toMatchObject({ typeName: null, canHaveChildren: false })
     expect(byId.get(s.id)!.assigneeName).toBe('Unassigned')
@@ -146,14 +147,14 @@ describe('buildListRows: search and filters', () => {
 
   it('E27: OR within a filter, AND between filters', () => {
     const label = ['Frontend']
-    const hit1 = mk('hit1', { status: 'todo', assigneeId: ada.id, labels: label })
-    const hit2 = mk('hit2', { status: 'in_progress', assigneeId: ada.id, labels: ['frontend'] })
-    const wrongStatus = mk('x1', { status: 'done', assigneeId: ada.id, labels: label })
-    const wrongAssignee = mk('x2', { status: 'todo', assigneeId: bob.id, labels: label })
-    const wrongLabel = mk('x3', { status: 'todo', assigneeId: ada.id, labels: ['Back'] })
+    const hit1 = mk('hit1', { statusId: 'st-todo', statusCategory: 'todo', assigneeId: ada.id, labels: label })
+    const hit2 = mk('hit2', { statusId: 'st-progress', statusCategory: 'in_progress', assigneeId: ada.id, labels: ['frontend'] })
+    const wrongStatus = mk('x1', { statusId: 'st-done', statusCategory: 'done', assigneeId: ada.id, labels: label })
+    const wrongAssignee = mk('x2', { statusId: 'st-todo', statusCategory: 'todo', assigneeId: bob.id, labels: label })
+    const wrongLabel = mk('x3', { statusId: 'st-todo', statusCategory: 'todo', assigneeId: ada.id, labels: ['Back'] })
     const all = [hit1, hit2, wrongStatus, wrongAssignee, wrongLabel]
     const { matchIds } = build(all, {
-      query: q({ statuses: ['todo', 'in_progress'], assignees: ['me'], labels: ['Frontend'] }),
+      query: q({ statuses: ['st-todo', 'st-progress'], assignees: ['me'], labels: ['Frontend'] }),
     })
     expect([...matchIds].sort()).toEqual([hit1.id, hit2.id].sort())
   })
@@ -176,7 +177,7 @@ describe('buildListRows: search and filters', () => {
   })
 
   it('E28: due this week runs from today through Sunday; overdue ignores Done', () => {
-    const d = (due: string, status: Issue['status'] = 'todo') => mk(due, { dueDate: due, status })
+    const d = (due: string, done = false) => mk(due, { dueDate: due, ...(done ? { statusId: 'st-done', statusCategory: 'done' } : { statusId: 'st-todo', statusCategory: 'todo' }) })
     const before = d('2026-12-15')
     const today = d('2026-12-16')
     const sunday = d('2026-12-20')
@@ -185,7 +186,7 @@ describe('buildListRows: search and filters', () => {
     const week = build([before, today, sunday, after, none_], { query: q({ due: 'week' }) })
     expect([...week.matchIds].sort()).toEqual([today.id, sunday.id].sort())
     const overdueTodo = d('2026-12-15')
-    const overdueDone = d('2026-12-15', 'done')
+    const overdueDone = d('2026-12-15', true)
     const over = build([overdueTodo, overdueDone, today], { query: q({ due: 'overdue' }) })
     expect([...over.matchIds]).toEqual([overdueTodo.id])
   })
@@ -247,9 +248,9 @@ describe('buildListRows: sorting', () => {
   })
 
   it('E31: priority asc is Highest first; status asc is To do, In progress, Done', () => {
-    const lo = mk('lo', { priority: 'lowest', status: 'done' })
-    const hi = mk('hi', { priority: 'highest', status: 'todo' })
-    const md = mk('md', { priority: 'medium', status: 'in_progress' })
+    const lo = mk('lo', { priority: 'lowest', statusId: 'st-done', statusCategory: 'done' })
+    const hi = mk('hi', { priority: 'highest', statusId: 'st-todo', statusCategory: 'todo' })
+    const md = mk('md', { priority: 'medium', statusId: 'st-progress', statusCategory: 'in_progress' })
     const all = [lo, hi, md]
     expect(order(build(all, { query: q({ sort: 'priority' }) }).rows, all)).toEqual(['hi', 'md', 'lo'])
     expect(order(build(all, { query: q({ sort: 'status' }) }).rows, all)).toEqual(['hi', 'md', 'lo'])
@@ -266,9 +267,9 @@ describe('buildListRows: sorting', () => {
     const leaf = mk('leaf', { typeId: 't-task' })
     const p1 = mk('p1', { typeId: 't-task' })
     const p2 = mk('p2', { typeId: 't-task' })
-    const k1 = mk('k1', { typeId: 't-sub', parentId: p1.id, status: 'done' })
-    const k2 = mk('k2', { typeId: 't-sub', parentId: p2.id, status: 'todo' })
-    const k3 = mk('k3', { typeId: 't-sub', parentId: p2.id, status: 'todo' })
+    const k1 = mk('k1', { typeId: 't-sub', parentId: p1.id, statusId: 'st-done', statusCategory: 'done' })
+    const k2 = mk('k2', { typeId: 't-sub', parentId: p2.id, statusId: 'st-todo', statusCategory: 'todo' })
+    const k3 = mk('k3', { typeId: 't-sub', parentId: p2.id, statusId: 'st-todo', statusCategory: 'todo' })
     const all2 = [leaf, p1, p2, k1, k2, k3]
     const o = order(build(all2, { query: q({ sort: 'progress' }), expandedIds: none }).rows, all2).filter((t) => t.startsWith('p') || t === 'leaf')
     expect(o).toEqual(['p2', 'p1', 'leaf'])
@@ -322,7 +323,7 @@ describe('rowsChanged, siblingNeighbours, visibleMatchIds', () => {
   it('E36: a status change is non-structural with that row changed', () => {
     const t = tree()
     const before = build(t.all).rows
-    const changed = t.all.map((i) => (i.id === t.s2.id ? { ...i, status: 'done' as const } : i))
+    const changed = t.all.map((i) => (i.id === t.s2.id ? { ...i, statusId: 'st-done', statusCategory: 'done' as const } : i))
     const after = build(changed).rows
     const diff = rowsChanged(before, after)
     expect(diff.structural).toBe(false)
@@ -384,14 +385,14 @@ describe('rowsChanged, siblingNeighbours, visibleMatchIds', () => {
     const rollups = computeRollups(issues)
     const start = performance.now()
     const { rows } = buildListRows({
-      projectId: 'p-brk', issues, hierarchies: [hierarchy], users, rollups, query: q({ q: 'login', sort: 'dueDate' }), currentUserId: ada.id,
+      projectId: 'p-brk', issues, hierarchies: [hierarchy], users, workflows: [workflow], rollups, query: q({ q: 'login', sort: 'dueDate' }), currentUserId: ada.id,
       today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none,
     })
     const elapsed = performance.now() - start
     expect(rows.length).toBeGreaterThan(2500)
     expect(elapsed).toBeLessThan(1000)
     const start2 = performance.now()
-    buildListRows({ projectId: 'p-brk', issues, hierarchies: [hierarchy], users, rollups, query: EMPTY_LIST_QUERY, currentUserId: null, today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none })
+    buildListRows({ projectId: 'p-brk', issues, hierarchies: [hierarchy], users, workflows: [workflow], rollups, query: EMPTY_LIST_QUERY, currentUserId: null, today: '2026-12-16', expandedIds: none, pinnedIds: none, addingUnder: none })
     expect(performance.now() - start2).toBeLessThan(1000)
   })
 })

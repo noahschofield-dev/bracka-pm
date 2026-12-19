@@ -144,12 +144,12 @@ describe('useIssues: items from other projects', () => {
 
   it('E37: an edit to an extra item swaps in the server copy and keeps its OPS section and rank', async () => {
     const { result } = await openOps()
-    vi.mocked(api.updateIssue).mockResolvedValue({ ...shared, status: 'done' })
+    vi.mocked(api.updateIssue).mockResolvedValue({ ...shared, statusId: 'st-done', statusCategory: 'done' })
     await act(async () => {
-      await result.current.updateIssue('shared', { status: 'done' })
+      await result.current.updateIssue('shared', { statusId: 'st-done' })
     })
     const after = result.current.issues.find((i) => i.id === 'shared')!
-    expect(after.status).toBe('done')
+    expect(after.statusId).toBe('st-done')
     expect(after.extraProjects).toEqual([extraInOps])
     expect(after.rank).toBe(shared.rank)
     expect(result.current.issues.map((i) => i.id)).toEqual(['own', 'shared', 'kid', 'grand'])

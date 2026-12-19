@@ -7,8 +7,6 @@ import {
   DEFAULT_PRIORITY,
   ISSUE_PRIORITIES,
   ISSUE_PRIORITY_LABELS,
-  ISSUE_STATUS_LABELS,
-  ISSUE_STATUSES,
   ISSUE_TITLE_MAX,
   type Issue,
   type IssueRollup,
@@ -16,6 +14,9 @@ import {
 } from '../../../shared/issue.ts'
 import type { Project } from '../../../shared/project.ts'
 import type { UserSummary } from '../../../shared/user.ts'
+import { STATUS_CATEGORY_LABELS, type Workflow } from '../../../shared/workflow.ts'
+import { StatusDot } from '../workflows/StatusBadge'
+import { workflowOfStatus } from '../workflows/workflows'
 import ChildIssues from './ChildIssues'
 import DescriptionSection from './DescriptionSection'
 import EditableText from './EditableText'
@@ -44,6 +45,10 @@ interface IssueDetailsPanelProps {
   issue: Issue | null
   issues: Issue[]
   hierarchy: Hierarchy | null
+  /** Every workflow, to find the statuses of the issue's own workflow. Null while loading or when they couldn't be loaded. */
+  workflows: Workflow[] | null
+  /** The workflows are still loading (null with no error). */
+  workflowsLoading?: boolean
   /** Null when the people couldn't be loaded. */
   users: UserSummary[] | null
   labels: string[]
@@ -69,7 +74,6 @@ interface IssueDetailsPanelProps {
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-const statusOptions = ISSUE_STATUSES.map((value) => ({ value, label: ISSUE_STATUS_LABELS[value] }))
 const priorityOptions = ISSUE_PRIORITIES.map((value) => ({
   value,
   label: ISSUE_PRIORITY_LABELS[value],
@@ -82,6 +86,8 @@ export default function IssueDetailsPanel({
   issue,
   issues,
   hierarchy,
+  workflows,
+  workflowsLoading = false,
   users,
   labels,
   currentUser,
@@ -186,6 +192,12 @@ export default function IssueDetailsPanel({
   // The right parent choices aren't loaded for an item whose home is another project.
   const foreign = !!issue && !!placement && issue.projectId !== placement.currentProject.id
 
+  // The statuses to choose from are those of the issue's own workflow, which may not be the open project's.
+  const statusChoices = useMemo(() => {
+    const own = issue ? workflowOfStatus(workflows, issue.statusId) : null
+    return own?.statuses.map((status) => ({ value: status.id, label: status.name, icon: <StatusDot color={status.color} /> })) ?? null
+  }, [workflows, issue])
+
   const peopleReady = users !== null
   const userList = users ?? []
   const topLevel = issue && hierarchy ? parentTypes(hierarchy, issue.typeId).length === 0 : false
@@ -242,15 +254,22 @@ export default function IssueDetailsPanel({
                 'issue-details-type',
               )}
             {field(
-              'status',
+              'statusId',
               'Status',
-              <OptionSelect
-                id="issue-details-status"
-                options={statusOptions}
-                value={issue.status}
-                onChange={(status) => saveQuietly('status', { status })}
-                disabled={readOnly || saving.status}
-              />,
+              statusChoices ? (
+                <OptionSelect
+                  id="issue-details-status"
+                  options={statusChoices}
+                  value={issue.statusId}
+                  onChange={(statusId) => saveQuietly('statusId', { statusId })}
+                  disabled={readOnly || saving.statusId}
+                />
+              ) : (
+                <>
+                  <span id="issue-details-status">{STATUS_CATEGORY_LABELS[issue.statusCategory]}</span>
+                  <p className="issue-details__muted">{workflowsLoading ? 'Loading statuses…' : "Statuses couldn't be loaded."}</p>
+                </>
+              ),
               'issue-details-status',
             )}
             {field(
@@ -386,6 +405,12 @@ export default function IssueDetailsPanel({
               />,
               'issue-details-estimate',
             )}
+            {issue.completedAt && (
+              <>
+                <dt>Completed</dt>
+                <dd>{formatDate(issue.completedAt)}</dd>
+              </>
+            )}
             <dt>Created</dt>
             <dd>{formatDate(issue.createdAt)}</dd>
             <dt>Updated</dt>
@@ -419,6 +444,7 @@ export default function IssueDetailsPanel({
             issue={issue}
             issues={issues}
             hierarchy={hierarchy}
+            workflows={workflows}
             rollup={rollups.get(issue.id) ?? null}
             onOpenIssue={onOpenIssue}
             onAddChild={onAddChild}

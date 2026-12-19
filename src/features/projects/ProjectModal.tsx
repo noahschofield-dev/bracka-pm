@@ -12,6 +12,7 @@ import {
   type Project,
   type ProjectUpdate,
 } from '../../../shared/project.ts'
+import type { Workflow } from '../../../shared/workflow.ts'
 import { ApiError } from '../../lib/api'
 import IconColorFields from '../hierarchy/IconColorFields'
 import { createProject, updateProject } from './api'
@@ -27,13 +28,26 @@ interface ProjectModalProps {
   schemes: HierarchyScheme[] | null
   /** True while the schemes are still loading. */
   schemesLoading?: boolean
+  /** The workflows to choose from when creating, or null when they couldn't be loaded. */
+  workflows?: Workflow[] | null
+  /** True while the workflows are still loading. */
+  workflowsLoading?: boolean
 }
 
 const FORM_ID = 'project-form'
-const FIELDS = ['name', 'key', 'description', 'icon', 'color', 'schemeId']
+const FIELDS = ['name', 'key', 'description', 'icon', 'color', 'schemeId', 'workflowId']
 
 /** Dialog to create or edit a project. Remount it (change its `key`) to reset the form. */
-export default function ProjectModal({ open, onClose, mode, onSaved, schemes, schemesLoading = false }: ProjectModalProps) {
+export default function ProjectModal({
+  open,
+  onClose,
+  mode,
+  onSaved,
+  schemes,
+  schemesLoading = false,
+  workflows = null,
+  workflowsLoading = false,
+}: ProjectModalProps) {
   const original = mode.kind === 'edit' ? mode.project : null
   const nameRef = useRef<HTMLInputElement>(null)
   const submitting = useRef(false)
@@ -45,6 +59,9 @@ export default function ProjectModal({ open, onClose, mode, onSaved, schemes, sc
   // Empty until the user picks one: then the default scheme is shown and sent.
   const [pickedSchemeId, setPickedSchemeId] = useState('')
   const schemeId = pickedSchemeId || (schemes?.find((scheme) => scheme.isDefault) ?? schemes?.[0])?.id || ''
+  // Same for the workflow.
+  const [pickedWorkflowId, setPickedWorkflowId] = useState('')
+  const workflowId = pickedWorkflowId || (workflows?.find((workflow) => workflow.isDefault) ?? workflows?.[0])?.id || ''
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -85,6 +102,7 @@ export default function ProjectModal({ open, onClose, mode, onSaved, schemes, sc
             icon,
             color,
             ...(schemes && schemeId ? { schemeId } : {}),
+            ...(workflows && workflowId ? { workflowId } : {}),
             ...(trimmedDescription !== '' ? { description: trimmedDescription } : {}),
           }),
         )
@@ -181,6 +199,26 @@ export default function ProjectModal({ open, onClose, mode, onSaved, schemes, sc
               <p className="project-form__hint" role="status">Loading hierarchies…</p>
             ) : (
               <p className="project-form__hint">Hierarchies couldn't be loaded. The default will be used.</p>
+            )}
+          </FormField>
+        )}
+        {adding && (
+          <FormField label="Workflow" htmlFor="create-project-workflow" error={fieldErrors.workflowId}>
+            {workflows ? (
+              <select
+                id="create-project-workflow"
+                className="form-control"
+                value={workflowId}
+                onChange={(e) => setPickedWorkflowId(e.target.value)}
+              >
+                {workflows.map((workflow) => (
+                  <option key={workflow.id} value={workflow.id}>{workflow.name}</option>
+                ))}
+              </select>
+            ) : workflowsLoading ? (
+              <p className="project-form__hint" role="status">Loading workflows…</p>
+            ) : (
+              <p className="project-form__hint">Workflows couldn't be loaded. The default will be used.</p>
             )}
           </FormField>
         )}

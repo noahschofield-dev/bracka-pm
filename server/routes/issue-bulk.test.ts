@@ -4,10 +4,14 @@ import type { Issue } from '../../shared/issue.ts'
 import { rankBetween } from '../../shared/rank.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable, label } from '../db/schema.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultSectionId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultSectionId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createIssue, listIssues, send, type ErrBody } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterAll(closeDatabase)
 
 const bulk = (cookie: string, payload: unknown) => api('/api/issues/bulk', { ...send('POST', payload), cookie })
@@ -35,25 +39,25 @@ async function three() {
 
 describe('bulk: auth and happy path', () => {
   it('E1: no session gives 401', async () => {
-    const res = await api('/api/issues/bulk', send('POST', { ids: [UNKNOWN_ID], status: 'done' }))
+    const res = await api('/api/issues/bulk', send('POST', { ids: [UNKNOWN_ID], statusId: statusIds.done }))
     expect(res.status).toBe(401)
     expect(await body(res)).toEqual({ error: 'Unauthorized' })
   })
 
   it('E2: sets status on exactly the chosen issues, moves updatedAt, returns them in rank order with extras', async () => {
     const { cookie, a, b, c } = await three()
-    const res = await bulk(cookie, { ids: [b.id, a.id], status: 'done' })
+    const res = await bulk(cookie, { ids: [b.id, a.id], statusId: statusIds.done })
     expect(res.status).toBe(200)
     const out = (await body<{ issues: Issue[] }>(res)).issues
     expect(out.map((i) => i.id)).toEqual([a.id, b.id])
-    expect(out.every((i) => i.status === 'done')).toBe(true)
+    expect(out.every((i) => i.statusId === statusIds.done)).toBe(true)
     expect(out[0].labels).toEqual([])
     expect(out[0]).toHaveProperty('rollup')
     const all = await listIssues(cookie)
     const byId = new Map(all.map((i) => [i.id, i]))
-    expect(byId.get(a.id)!.status).toBe('done')
-    expect(byId.get(b.id)!.status).toBe('done')
-    expect(byId.get(c.id)!.status).toBe('todo')
+    expect(byId.get(a.id)!.statusId).toBe(statusIds.done)
+    expect(byId.get(b.id)!.statusId).toBe(statusIds.done)
+    expect(byId.get(c.id)!.statusId).toBe(statusIds.todo)
     expect(new Date(byId.get(a.id)!.updatedAt).getTime()).toBeGreaterThan(new Date(a.updatedAt).getTime())
     expect(byId.get(c.id)!.updatedAt).toBe(c.updatedAt)
   })
@@ -81,10 +85,10 @@ describe('bulk: assignee', () => {
 
   it('E3: unknown user gives 400 and nothing changes, including status in the same body', async () => {
     const { cookie, a, b } = await three()
-    const res = await bulk(cookie, { ids: [a.id, b.id], status: 'done', assigneeId: 'no-such-user' })
+    const res = await bulk(cookie, { ids: [a.id, b.id], statusId: statusIds.done, assigneeId: 'no-such-user' })
     await expect400(res, 'assigneeId', 'User not found')
-    expect((await get(cookie, a.id)).status).toBe('todo')
-    expect((await get(cookie, b.id)).status).toBe('todo')
+    expect((await get(cookie, a.id)).statusId).toBe(statusIds.todo)
+    expect((await get(cookie, b.id)).statusId).toBe(statusIds.todo)
   })
 })
 
@@ -92,20 +96,20 @@ describe('bulk: validation', () => {
   it('E4: unknown priority and status', async () => {
     const { cookie, a } = await three()
     await expect400(await bulk(cookie, { ids: [a.id], priority: 'urgent' }), 'priority', 'Unknown priority')
-    await expect400(await bulk(cookie, { ids: [a.id], status: 'blocked' }), 'status', 'Unknown status')
+    await expect400(await bulk(cookie, { ids: [a.id], statusId: 'blocked' }), 'statusId', 'Invalid status id')
   })
 
   it('E5: empty or missing ids, too many, invalid id', async () => {
     const { cookie } = await three()
-    await expect400(await bulk(cookie, { ids: [], status: 'done' }), 'ids', 'Select at least one issue')
-    await expect400(await bulk(cookie, { status: 'done' }), 'ids', 'Select at least one issue')
+    await expect400(await bulk(cookie, { ids: [], statusId: statusIds.done }), 'ids', 'Select at least one issue')
+    await expect400(await bulk(cookie, { statusId: statusIds.done }), 'ids', 'Select at least one issue')
     const many = Array.from({ length: 501 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
     await expect400(
-      await bulk(cookie, { ids: many, status: 'done' }),
+      await bulk(cookie, { ids: many, statusId: statusIds.done }),
       'ids',
       'You can change at most 500 issues at once',
     )
-    await expect400(await bulk(cookie, { ids: ['x'], status: 'done' }), 'ids', 'Invalid issue id')
+    await expect400(await bulk(cookie, { ids: ['x'], statusId: statusIds.done }), 'ids', 'Invalid issue id')
   })
 
   it('E5: exactly 500 valid ids returns 200', async () => {
@@ -119,10 +123,10 @@ describe('bulk: validation', () => {
     const rows: (typeof issueTable.$inferInsert)[] = []
     for (let i = 0; i < 499; i++) {
       prev = rankBetween(prev, null)
-      rows.push({ id: fillers[i], projectId, number: 1000 + i, title: `F${i}`, typeId: ids.Task, rank: prev, sectionId })
+      rows.push({ id: fillers[i], projectId, number: 1000 + i, title: `F${i}`, typeId: ids.Task, rank: prev, sectionId, statusId: statusIds.todo })
     }
     await db.insert(issueTable).values(rows)
-    const res = await bulk(cookie, { ids: [a.id, ...fillers], status: 'done' })
+    const res = await bulk(cookie, { ids: [a.id, ...fillers], statusId: statusIds.done })
     expect(res.status).toBe(200)
     expect((await body<{ issues: Issue[] }>(res)).issues).toHaveLength(500)
   })
@@ -137,15 +141,15 @@ describe('bulk: validation', () => {
 
   it('E7: a missing id gives 400 on ids and changes nothing', async () => {
     const { cookie, a, b } = await three()
-    const res = await bulk(cookie, { ids: [a.id, UNKNOWN_ID, b.id], status: 'done' })
+    const res = await bulk(cookie, { ids: [a.id, UNKNOWN_ID, b.id], statusId: statusIds.done })
     await expect400(res, 'ids', 'Some of the selected issues no longer exist. Reload the list and try again.')
-    expect((await get(cookie, a.id)).status).toBe('todo')
-    expect((await get(cookie, b.id)).status).toBe('todo')
+    expect((await get(cookie, a.id)).statusId).toBe(statusIds.todo)
+    expect((await get(cookie, b.id)).statusId).toBe(statusIds.todo)
   })
 
   it('E8: duplicate ids are treated as one', async () => {
     const { cookie, a, b } = await three()
-    const res = await bulk(cookie, { ids: [a.id, a.id, b.id], status: 'in_progress' })
+    const res = await bulk(cookie, { ids: [a.id, a.id, b.id], statusId: statusIds.in_progress })
     expect(res.status).toBe(200)
     expect((await body<{ issues: Issue[] }>(res)).issues).toHaveLength(2)
   })
@@ -191,12 +195,12 @@ describe('bulk: labels', () => {
   it('E12: over 20 labels rolls the whole batch back', async () => {
     const { cookie, a, b } = await three()
     await patch(cookie, a.id, { labels: Array.from({ length: 19 }, (_, i) => `l${i}`) })
-    const res = await bulk(cookie, { ids: [a.id, b.id], status: 'done', addLabels: ['n1', 'n2'] })
+    const res = await bulk(cookie, { ids: [a.id, b.id], statusId: statusIds.done, addLabels: ['n1', 'n2'] })
     await expect400(res, 'addLabels', `BRK-${a.number} would have more than 20 labels.`)
     expect((await get(cookie, a.id)).labels).toHaveLength(19)
     expect((await get(cookie, b.id)).labels).toEqual([])
-    expect((await get(cookie, a.id)).status).toBe('todo')
-    expect((await get(cookie, b.id)).status).toBe('todo')
+    expect((await get(cookie, a.id)).statusId).toBe(statusIds.todo)
+    expect((await get(cookie, b.id)).statusId).toBe(statusIds.todo)
   })
 
   it('E12: with 7 issues over the limit the message lists 5 keys and ", and 2 more"', async () => {
@@ -236,15 +240,15 @@ describe('bulk: timestamps, concurrency, rollups', () => {
   it('E14: two overlapping bulk requests both succeed (no deadlock)', async () => {
     const { cookie, a, b, c } = await three()
     const [r1, r2] = await Promise.all([
-      bulk(cookie, { ids: [a.id, b.id, c.id], status: 'done', addLabels: ['x', 'y'] }),
-      bulk(cookie, { ids: [c.id, b.id, a.id], status: 'in_progress', addLabels: ['y', 'z'] }),
+      bulk(cookie, { ids: [a.id, b.id, c.id], statusId: statusIds.done, addLabels: ['x', 'y'] }),
+      bulk(cookie, { ids: [c.id, b.id, a.id], statusId: statusIds.in_progress, addLabels: ['y', 'z'] }),
     ])
     expect(r1.status).toBe(200)
     expect(r2.status).toBe(200)
     const all = await listIssues(cookie)
-    const statuses = new Set(all.map((i) => i.status))
+    const statuses = new Set(all.map((i) => i.statusId))
     expect(statuses.size).toBe(1)
-    expect(['done', 'in_progress']).toContain([...statuses][0])
+    expect([statusIds.done, statusIds.in_progress]).toContain([...statuses][0])
   })
 
   it('E15: a labels-only bulk request moves updatedAt', async () => {
@@ -265,15 +269,15 @@ describe('bulk: timestamps, concurrency, rollups', () => {
     const s2 = await createIssue(cookie, { title: 'S2', parentId: epic.id })
     await createIssue(cookie, { title: 'S3', parentId: epic.id })
     expect((await get(cookie, epic.id)).rollup).toMatchObject({ done: 0, total: 3 })
-    expect((await bulk(cookie, { ids: [s1.id, s2.id], status: 'done' })).status).toBe(200)
+    expect((await bulk(cookie, { ids: [s1.id, s2.id], statusId: statusIds.done })).status).toBe(200)
     expect((await get(cookie, epic.id)).rollup).toMatchObject({ done: 2, total: 3 })
   })
 
   it('untouched issues stay unchanged in the database', async () => {
     const { cookie, a, b } = await three()
-    await bulk(cookie, { ids: [a.id], status: 'done' })
+    await bulk(cookie, { ids: [a.id], statusId: statusIds.done })
     const rows = await db.select().from(issueTable).where(inArray(issueTable.id, [b.id]))
-    expect(rows[0].status).toBe('todo')
+    expect(rows[0].statusId).toBe(statusIds.todo)
     expect(await db.select().from(issueTable).where(eq(issueTable.id, a.id))).toHaveLength(1)
   })
 })

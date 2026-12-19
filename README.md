@@ -89,31 +89,34 @@ volume, so otherwise the app fails with `password authentication failed for user
 .
 ├── docker-compose.yml        Postgres service (host port 5433)
 ├── drizzle.config.ts         drizzle-kit config (schema + migrations paths)
-├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts, project.ts, hierarchy.ts, rank.ts, api.ts, richText.ts, dates.ts, user.ts, rollup.ts)
+├── shared/                   Types/constants used by BOTH the API and the frontend (issue.ts, project.ts, hierarchy.ts, workflow.ts, rank.ts, api.ts, richText.ts, dates.ts, user.ts, rollup.ts)
 ├── eslint.config.js          Browser rules for src/, Node rules for server/
 ├── vitest.config.ts          Test projects: web (jsdom), shared, server (test database)
 ├── CLAUDE.md                 Rules for AI assistants
 ├── .claude/                  Claude Code agents, /pipeline command, settings and guard hook
 ├── pipeline/                 Pipeline run folders (git-ignored) and requests/ (feature briefs, committed)
 ├── server/                   Node API (not bundled with the frontend)
-│   ├── app.ts                Hono app: mounts auth, issues, projects, hierarchy schemes, health, example protected route
+│   ├── app.ts                Hono app: mounts auth, issues, projects, hierarchy schemes, workflows, health, example protected route
 │   ├── index.ts              Starts the HTTP server for app.ts
 │   ├── test/                 Test database setup and API test helpers
 │   ├── middleware/requireAuth.ts   Rejects requests without a session (401)
 │   ├── routes/issues.ts      Issues API (list, by-key lookup, create, update, bulk update, move, promote, move to project, children, ancestors, subtree)
-│   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore, sections, type usage, change scheme)
+│   ├── routes/projects.ts    Projects API (list, create, edit, archive, restore, sections, type usage, change scheme, status usage, change workflow)
+│   ├── routes/workflows.ts   Workflows API (workflows and their statuses)
 │   ├── routes/hierarchy-schemes.ts   Hierarchy schemes API (schemes, levels and issue types)
 │   ├── routes/users.ts       GET /api/users (id, name, email for the assignee and reporter pickers)
 │   ├── routes/labels.ts      GET /api/labels (every label used so far)
 │   ├── issues/               description.ts (rich-text sanitizing), fields.ts (users, date order, labels, bulk label helpers)
 │   ├── hierarchy/            rules.ts (the one place hierarchy rules live), schemes.ts (schemes: load, create, copy, rename, delete, type mapping), queries.ts (roll-ups, ancestors, subtrees, all read from each issue's stored `path`), tree.ts (path and depth writes), defaults.ts (default scheme and hierarchy)
 │   ├── projects/             rules.ts (archived = read-only, key rules, number allocation, moving a subtree), queries.ts (projects with their sections, key lookup, extra projects of issues), sections.ts (section rules), placements.ts (which projects an issue is in, and its section in each), scheme.ts (switching a project's hierarchy scheme), defaults.ts (the default project BRK and its first section)
+│   ├── workflows/            defaults.ts (the workflow "Default" and its three statuses), workflows.ts (load, create, copy, rename, delete, status rules, mapping and replacing statuses, the completed-date rule)
 │   ├── auth.ts               Better Auth configuration
 │   ├── env.ts                Reads and validates server env vars
 │   └── db/
 │       ├── index.ts          pg Pool + Drizzle instance
 │       ├── schema.ts         Schema entry point: re-exports every table file
 │       ├── issue-schema.ts   The `issue`, `issue_key_alias` and `issue_project` tables
+│       ├── workflow-schema.ts The `workflow` and `workflow_status` tables and the `status_category` enum
 │       ├── hierarchy-schema.ts   The `hierarchy_scheme`, `hierarchy_level` and `issue_type` tables
 │       ├── project-schema.ts The `project`, `project_key_alias` and `project_section` tables
 │       ├── label-schema.ts   The `label` and `issue_label` tables
@@ -133,6 +136,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     ├── features/list/       The List page: listQuery (search, filters, sort and the URL), listRows (the tree rows), listDrop (what a drop means), listColumns and listPrefs (columns and expansion per user), listStore (state shared with the cells), cells/ (inline editors, row menu, quick add), ListTree (the only TreeGrid importer), ListToolbar, ColumnsMenu, BulkBar, BulkEditModal
     ├── features/projects/    Projects: api.ts, ProjectsProvider and projectsContext (the list and the current project), ProjectRoute (/p/:projectKey), LegacyProjectRedirect, ProjectSwitcher, ProjectModal, ChangeSchemeModal, SectionModal and DeleteSectionModal (the Sections page dialogs), placement.ts (an issue's rank and section in one project), projectPrefs (last-used project), useNavProject
     ├── features/users/       api.ts (GET /api/users)
+    ├── features/workflows/   Workflows: api.ts, workflows.ts (look up statuses and columns), WorkflowEditor (one workflow), WorkflowModal, StatusModal, DeleteStatusModal, StatusMappingFields (choose a status in the new workflow, used when switching or moving), StatusBadge
     ├── features/hierarchy/   Hierarchy schemes: HierarchyEditor (one scheme), SchemeModal, LevelModal, IssueTypeModal, TypeMappingFields (choose a type in the new scheme, used when switching or moving), schemes.ts (find an issue's or project's scheme), IconColorFields (icon and color pickers, also used by ProjectModal), ConflictAlert, IssueTypeIcon
     ├── components/
     │   ├── Layout/           Signed-in frame: Header + SideNav + routed page
@@ -148,7 +152,7 @@ volume, so otherwise the app fails with `password authentication failed for user
     │   ├── Popover/          The floating box the pickers open (placed under or above the control, on <body>)
     │   ├── UserAvatar/       Circle with a user's initials
     │   └── KanbanBoard/      Syncfusion Kanban + our style overrides, card template and SwimlaneHeader (the lane name template)
-    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, HierarchySchemesPage, IssueHierarchyPage (one scheme's editor)
+    ├── pages/                LoginPage, RegisterPage, HomePage, BoardPage, ListPage, ProjectsPage, SectionsPage, HierarchySchemesPage, IssueHierarchyPage (one scheme's editor), WorkflowsPage, WorkflowPage (one workflow's editor)
     ├── test/setup.ts         Testing Library setup for frontend tests
     └── styles/               _tokens.scss (variables), global.scss (base styles)
 ```
@@ -334,6 +338,15 @@ create, edit, archive and restore every project (there are no per-project permis
   the items in the way (a parent link must fit the new scheme's mode, and trees must fit its max depth). Nothing is detached, and items'
   "Updated" dates don't change. An archived project can't switch until it is restored. Issues in an archived
   project can still block a hierarchy change; restore the project to fix them.
+- **Workflow.** Every project uses one workflow (`project.workflow_id`, `Project.workflowId`): the statuses its
+  issues can have (see "Workflows and statuses"). The Create dialog has a **Workflow** field (the default
+  workflow is preselected; if the workflows can't be loaded it says so and the default is used). For an existing
+  project, the **Workflow** button on its row of the Projects page switches the workflow: every status the
+  project's items use must be mapped to a status of the new workflow (same name and category is preselected,
+  else the first status of the same category; it can be changed). It applies in one transaction. An archived
+  project can't switch until it is restored. Projects can share a workflow.
+- **Moving between workflows.** "Move to another project…" also asks for a status mapping (for the statuses in
+  the moved subtree) when the target project uses another workflow, like the type mapping above.
 - **Moving between schemes.** "Move to another project…" also asks for a type mapping (for the types in the
   moved subtree) when the target project uses another scheme. An item shown in several projects keeps the
   types and rules of its **home** project everywhere, so the board and list of a project on another scheme show
@@ -400,15 +413,17 @@ process still running the old code can't create root items without a section, so
 | Method and path | Body | Result |
 |---|---|---|
 | `GET /api/projects` | none | `{ projects: Project[] }`, archived ones included, ordered by name. Each has `previousKeys` |
-| `POST /api/projects` | `{ name, key, description?, icon?, color?, schemeId? }` | `201 { project }`. `schemeId` defaults to the default scheme; unknown `400` (`field: 'schemeId'`). `400 { error, field }` for a bad or taken key (`field: 'key'`) |
+| `POST /api/projects` | `{ name, key, description?, icon?, color?, schemeId?, workflowId? }` | `201 { project }`. `schemeId` defaults to the default scheme; unknown `400` (`field: 'schemeId'`). `workflowId` defaults to the default workflow; unknown `400` (`field: 'workflowId'`). `400 { error, field }` for a bad or taken key (`field: 'key'`) |
 | `PATCH /api/projects/:id` | any of `name, key, description, icon, color` (`description: null` clears it), at least one. `schemeId` isn't accepted here | `{ project }`. `400` if the project is archived |
 | `GET /api/projects/:id/type-usage` | none | `{ types: [{ typeId, name, count }] }`: the types the project's own items use (extra items from other projects aren't counted), by level then type. Works for archived projects |
 | `POST /api/projects/:id/scheme` | `{ schemeId, typeMap? }` | `{ project }`. `typeMap` maps each type in use to a type of the new scheme. `400` `Choose a type in "<scheme>" for …` (`field: 'typeMap'`) when one is missing, or the refusal with `conflicts` when parent links would break. Switching to the current scheme is a no-op (200) |
+| `GET /api/projects/:id/status-usage` | none | `{ statuses: [{ statusId, name, category, count }] }`: the statuses the project's own items use, by position. Works for archived projects |
+| `POST /api/projects/:id/workflow` | `{ workflowId, statusMap? }` | `{ project }`. `statusMap` maps each status in use to a status of the new workflow. `400` `Choose a status in "<workflow>" for …` (`field: 'statusMap'`) when one is missing. Items whose category changes get their completed date set or cleared. Switching to the current workflow is a no-op (200). `400` when the project is archived |
 | `POST /api/projects/:id/archive` | none | `{ project }`. Archiving twice is fine (200, date unchanged) |
 | `POST /api/projects/:id/restore` | none | `{ project }`. Restoring an active project is fine (200, unchanged) |
 | `GET /api/issues?projectId=` | none | one project's issues (see "Issues and the board") |
 | `GET /api/issues/by-key/:key` | none | `{ issue }` for `BRK-12` (any letter case, current or former project key, current or former number); `404` otherwise. No page uses it yet |
-| `POST /api/issues/:id/move-to-project` | `{ projectId, detach?, typeMap? }` | `{ issue, movedIds }` (moved ids, root first). `detach: true` is required when the issue has a parent. `typeMap` is required (for every type in the subtree) when the target project uses another scheme, and ignored otherwise. Moving to a project the issue is already in makes it the home project |
+| `POST /api/issues/:id/move-to-project` | `{ projectId, detach?, typeMap?, statusMap? }` | `{ issue, movedIds }` (moved ids, root first). `detach: true` is required when the issue has a parent. `typeMap` is required (for every type in the subtree) when the target project uses another scheme, and ignored otherwise. `statusMap` works the same way for statuses when the target project uses another workflow (`400` `Choose a status in "<workflow>" for …`, `field: 'statusMap'`). Moving to a project the issue is already in makes it the home project |
 | `POST /api/projects/:id/sections` | `{ name }` (1 to 100 characters, trimmed) | `201 { project }`, the section added last |
 | `PATCH /api/projects/:id/sections/:sectionId` | `{ name?, position? }`, at least one | `{ project }`. `400` `Position is out of range` (`field: 'position'`) beyond the last position |
 | `DELETE /api/projects/:id/sections/:sectionId?moveTo=<sectionId>` | none | `{ project }`. `moveTo` is required and must be another section of the same project (`400`, `field: 'moveTo'`); the only section can't be deleted |
@@ -460,8 +475,12 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
   also has a breadcrumb of the issue's parents, the description (with Edit, Save and Cancel; Save
   is explicit because the editor's toolbar moves focus), and, for issues with children, a list of
   children with "<done> of <total> done", a progress bar and the estimate sum.
+- **Columns** are the statuses of the open project's workflow, in order, each with its colour. Items listed
+  from a project on another workflow sit in the best-matching column (same name and category, else the first
+  status of the same category) and show their own status on the card.
 - **Drag a card** to another column to change its status. The change is saved right away. If
-  saving fails, an error banner appears and the board reloads from the server.
+  saving fails, an error banner appears and the board reloads from the server. A card from another workflow
+  dropped on a column with no matching status in its own workflow is refused with a message.
 - Cards show the type icon (accessible name = the type name), the issue number
   (`<KEY>-<number>`), a **priority icon** (every card, including Medium), the **due date** when
   one is set (red, and read as "overdue", when it's in the past and the issue isn't Done), and
@@ -504,7 +523,9 @@ See "Projects" for keys, URLs, archiving and moving issues between projects.
 | `title` | required, max 200 characters |
 | `description` | optional. Plain text (max 5000 characters) or sanitized HTML (max 50,000), see `description_format` |
 | `description_format` | enum `text` / `html` (default `text`): how `description` is stored |
-| `status` | enum `todo` / `in_progress` / `done` (default `todo`) |
+| `status_id` | the issue's status (`workflow_status`), required. It must belong to the workflow of the issue's home project (I20) |
+| `completed_at` | `timestamptz`, set when the status is in the Done category and cleared when it isn't (I22) |
+| `status` | FROZEN: the old enum, no longer read or written (see "Workflows and statuses"). Dropped in a later phase |
 | `type_id` | the issue's type (`issue_type`), required. Its level is the type's level |
 | `parent_id` | optional parent issue, on a level that fits the scheme's mode (directly above when strict; see "Issue hierarchy") |
 | `section_id` | the section in the issue's home project. Set exactly when `parent_id` is null (see "Projects") |
@@ -523,19 +544,19 @@ primary key on the pair). Labels are trimmed, whitespace is collapsed, matching 
 ("frontend" reuses "Frontend"), an issue has at most 20, and labels are never deleted (there is no
 label management yet).
 
-Statuses and the `Issue` type live in `shared/issue.ts`, imported by both the API and the
-frontend. To add a status, add it there, run `npm run db:generate` + `npm run db:migrate`,
-and it appears as a new column automatically.
+The `Issue` type lives in `shared/issue.ts` and the workflow types in `shared/workflow.ts`, imported by both
+the API and the frontend. To add a status, open **Workflows** in the side nav, choose the workflow and use
+**Add status**; it appears as a new board column straight away. No code change or migration is needed.
 
 **API** (all require a signed-in user; otherwise `401`). JSON in and out.
 
 | Method and path | Body | Result |
 |---|---|---|
 | `GET /api/issues?projectId=` | none | `{ issues: Issue[] }` for that project in its order: the issues whose home it is, plus its **extra items** (added from other projects) and all their descendants, ordered by the item's rank **in this project**. `projectId` is **required**: missing or malformed gives `400`, an unknown project `404`. An archived project's issues are still returned. Each issue has `projectId` (its home), `key`, `typeId`, `parentId`, `rank` (the home rank), `sectionId`, `extraProjects` (`[{ projectId, sectionId, rank }]`, ordered by project key), `rollup` and the fields below. The JSON of an issue is the same whichever project it was loaded through |
-| `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, status?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or, when only `parentId` is given, the first type on the level below the parent in a strict scheme, the first type on the nearest level below that has types in a flexible one, and the scheme's default type in a free one) |
+| `POST /api/issues` | `{ projectId, title, description?, descriptionFormat?, statusId?, typeId?, parentId?, assigneeId?, reporterId?, priority?, startDate?, dueDate?, labels?, estimate? }` | `201 { issue }`; `400 { error, field? }` if invalid, or if the project is unknown or archived (`field: 'projectId'`). `projectId` is required. Without `typeId` the default type is used (or, when only `parentId` is given, the first type on the level below the parent in a strict scheme, the first type on the nearest level below that has types in a flexible one, and the scheme's default type in a free one) |
 | `PATCH /api/issues/:id` | any of the create fields (`parentId`, `assigneeId`, `startDate`, `dueDate`, `estimate` and `description` accept `null` to clear; `reporterId` can't be null; `labels: []` clears the labels). Runs in one transaction, so a refused change changes nothing | `{ issue }`; `404` if not found; `400` if empty/invalid, a hierarchy rule refuses it, the parent is in another project, or the issue's project is archived. `projectId` can't be changed here (use move to project) |
 | `POST /api/issues/:id/move` | any of `{ parentId, beforeId, afterId }` (not both `beforeId` and `afterId`), plus `projectId?` or `typeId?` | `{ issue }`. Re-parents and/or places the issue next to a sibling. `typeId` also changes the type in the same step: it needs `parentId` (`400 Give parentId when changing the type`), can't be combined with `projectId` (`400 Give typeId or projectId, not both`), and must fit the new parent and the issue's children in the scheme's mode (`400` on `typeId` or `parentId`; a child conflict lists the children in `conflicts`). At the top level `projectId` names the project whose order changes (default: the home project); for an extra project only `issue_project.rank` changes. `projectId` alone is "Nothing to move" |
-| `POST /api/issues/bulk` | `{ ids (1 to 500), status?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
+| `POST /api/issues/bulk` | `{ ids (1 to 500), statusId?, assigneeId?, priority?, addLabels?, removeLabels? }`, at least one change | `{ issues }`: the changed issues in rank order, each with `rollup` and `labels`. All or nothing, in one transaction. `400 { error, field? }` for: nothing to update (`Nothing to update`), a missing issue (`field: 'ids'`, "Some of the selected issues no longer exist…"), an unknown user (`assigneeId`), a label both added and removed (`removeLabels`), or an issue that would end up with more than 20 labels (`addLabels`) |
 | `GET /api/users` | none | `{ users: [{ id, name, email }] }` for every registered user, sorted by name. Only those three fields are returned. Registration is open, so any signed-in user can see every user's email; revisit this with organizations and roles |
 | `GET /api/labels` | none | `{ labels: string[] }`, every label used so far, sorted case-insensitively |
 | `GET /api/issues/:id/children` | none | `{ issues }`: direct children in rank order |
@@ -612,6 +633,78 @@ names a lane's toggle after the raw lane key, so `KanbanBoard` renames it after 
 
 **Note:** projects are not yet scoped to a workspace (see the roadmap below).
 
+## Workflows and statuses
+
+A **workflow** is an ordered list of **statuses**. Every project uses one workflow (`project.workflow_id`) and every
+issue has one status (`issue.status_id`) from the workflow of its home project. Projects can share a workflow.
+The migration creates the workflow **Default** with To do, In progress and Done, so nothing changes for existing data.
+
+**Categories.** Every status has a name (max 50 characters, unique in its workflow ignoring case), a colour and a
+**category**: To do, In progress or Done. The category, not the name, drives progress (roll-ups count the Done
+category), "overdue" (due before today and not Done) and the completed date.
+
+**Invariants** (checked in `server/workflows/workflows.ts`; `expectWorkflowsConsistent` in the tests):
+- **I20.** An issue's status belongs to the workflow of its home project. Extra projects don't matter.
+- **I21.** Exactly one workflow is the default (it can be edited and renamed, never deleted). Every workflow has
+  at least one To do and one Done status. Status names are unique per workflow ignoring case, and positions are 0 to n-1.
+- **I22.** `completed_at` is set exactly when the status is in the Done category: when an issue enters Done it
+  gets `coalesce(completed_at, now())`, and when it leaves Done it is cleared. This applies to create, edit,
+  bulk edit, switching a workflow, moving to another project, replacing a deleted status and changing a
+  status's category.
+
+**Matching.** When a status has to be chosen for the user (a mapping, a card from another workflow, a drop), the
+match is: the status with the same name (ignoring case) and category, else the first status of the same category
+by position, else none. `matchStatus` in `shared/workflow.ts` does it on both sides.
+
+**Rules worth knowing**
+- A status that items use can't be deleted without choosing a replacement (`?replaceWith=<statusId>`); the items
+  of archived projects move too. A workflow always keeps at least one To do and one Done status, so the last of those two categories can't be deleted or moved to another category; In progress can be emptied.
+- Changing a status's category is allowed while items use it. The dialog warns how many items will lose or get a
+  completed date, and the server applies the I22 rule to them.
+- A workflow used by a project can't be deleted. A new workflow starts as a copy of another one, or with To do,
+  In progress and Done.
+- `completed_at` for items that were already Done at migration time is copied from `updated_at`, which is
+  approximate.
+
+**Using it.** **Workflows** in the side nav (`/settings/workflows`) lists the workflows with **Create workflow**,
+rename and delete. A workflow's page (`/settings/workflows/:id`) lists its statuses: add, edit (name, category,
+colour), reorder (Move up and Move down) and delete. The details panel shows the statuses of the item's own workflow (its home project's, which may not be the open project's) and, for a Done
+item, a read-only **Completed** date.
+
+**API** (all require a signed-in user; otherwise `401`). Errors are `{ error, field? }`.
+
+| Method and path | Body | Result |
+|---|---|---|
+| `GET /api/workflows` | none | `{ workflows }`, each with its `statuses` (each with `issueCount`) and `projectCount` |
+| `GET /api/workflows/:id` | none | `{ workflow }`; `404` if unknown |
+| `POST /api/workflows` | `{ name, copyFromId? }` | `201 { workflow }`: a copy of `copyFromId`, or with To do, In progress and Done |
+| `PATCH /api/workflows/:id` | `{ name }` | `{ workflow }`; `400` for a name already used |
+| `DELETE /api/workflows/:id` | none | `{ ok: true }`; `400` for the default workflow or one a project uses |
+| `POST /api/workflows/:id/statuses` | `{ name, category, color, position? }` | `201 { workflow }` |
+| `PATCH /api/workflows/:id/statuses/:statusId` | any of `{ name, category, color, position }` | `{ workflow }`; `400` if the category change would leave none of the old category |
+| `DELETE /api/workflows/:id/statuses/:statusId?replaceWith=` | none | `{ workflow }`; `replaceWith` is required when items use the status |
+| `GET /api/projects/:id/status-usage`, `POST /api/projects/:id/workflow` | see "Projects" | |
+
+**Tables** (`server/db/workflow-schema.ts`): `workflow` (`id`, `name`, `is_default`, `created_at`) and
+`workflow_status` (`id`, `workflow_id` cascade, `name`, `category` of the enum `status_category`, `color`, `position`).
+`issue.status_id` and `project.workflow_id` point at them (restrict).
+
+**Migrations.** `0019` creates the tables and the new nullable columns, `0020_seed_default_workflow` (hand-written
+data migration) creates the workflow "Default" and its three statuses and fills `project.workflow_id`,
+`issue.status_id` and `issue.completed_at`, and `0021` makes `project.workflow_id` and `issue.status_id` required.
+No existing column is changed. After `0021` an API process still running the old code can't create projects or
+issues, so restart the API after `npm run db:migrate`.
+
+**The frozen `issue.status` column.** The old enum column is kept so the migration can be checked, but nothing
+reads or writes it any more (in the schema it is `legacyStatus`, and new rows get its default). To verify the
+migration (M1) before a later phase drops it, compare it with the new status: for every issue, `status` must be
+`todo` when the status is "To do", `in_progress` for "In progress" and `done` for "Done" in the workflow "Default".
+
+**Board columns.** The Kanban's column keys are status ids (`keyField="columnId"`). Every column has a template,
+because without one Syncfusion writes the header text with `innerHTML`. This was read from the library source, not
+checked in a browser, so check by hand: dragging cards, a refused drop, 12 statuses in a narrow window (header and
+columns stay aligned while scrolling) and the screen reader names after a drag.
+
 ## List view
 
 The **List** page (`/p/<KEY>/list`, "LIST" in the side nav; `/list` redirects to the last-used project) shows
@@ -665,20 +758,24 @@ item's home project.
   has no children yet.
 - **Search, filters and sort.** Search matches the key (`BRK-12` or `12`) or the summary. Filter by
   type, status, assignee ("Me" and "Unassigned" included), priority, label and due date ("Overdue" =
-  due before today and not Done; "Due this week" = today through Sunday, weeks run Monday to Sunday).
+  due before today and not in the Done category; "Due this week" = today through Sunday, weeks run Monday to Sunday).
   The Type filter lists the open project's types by name. When items from a project on another hierarchy
   scheme are listed, their types are added as "Task (<scheme name>)", so same-named types stay apart. A type id
   in the URL from a scheme that isn't listed is ignored.
+  The Status filter lists the open project's statuses by name. When items from a project on another workflow
+  are listed, their statuses are added as "Published (<workflow name>)". The `status` URL parameter holds
+  status ids; an id that isn't listed is ignored. **Sort by status** orders by category (To do, In progress,
+  Done), then by the status's position in its workflow.
   Values inside one filter are OR, different filters are AND. Matches are shown with all their
   ancestors, which appear muted ("context"); children of a match are shown only if they match too.
   While searching or filtering every shown parent is open. **Sort by** orders siblings only (children
   never leave their parent), empty values always last, with a direction button. Search, filters and
-  sort are kept in the URL (`?q=login&status=todo&status=done&label=Front%20end&due=week&sort=dueDate&dir=desc`),
+  sort are kept in the URL (`?q=login&status=<id>&status=<id>&label=Front%20end&due=week&sort=dueDate&dir=desc`),
   so a link reproduces the view.
 - **Edited rows stay put.** An issue you create, edit, move or bulk-edit stays visible even if it no
   longer matches the filters, until you change the search, filters or sort.
 - **Bulk edit.** Tick the checkboxes (the header checkbox selects every shown matching row, up to
-  500), then **Edit issues**: change status, assignee (empty = unassign) or priority, and add or
+  500), then **Edit issues**: change status (only when every selected issue uses the same workflow), assignee (empty = unassign) or priority, and add or
   remove labels, in one `POST /api/issues/bulk`. It is all or nothing, and at most 500 issues.
 
 **Keyboard.** Arrow keys move between cells (Syncfusion's grid navigation). ArrowRight / ArrowLeft on a
@@ -772,8 +869,9 @@ workspaces arrive, `hierarchy_scheme` gets a `workspace_id`.
 - **Parents:** in a strict or flexible scheme, top-level issues have no parent. Issues below the top level may
   have no parent too, but if they have one it must be on the level the mode allows (directly above when
   strict, any level above when flexible). In a free scheme any issue can have any parent.
-- **Statuses and keys** don't depend on the type: every type uses To do / In progress / Done and
-  `<KEY>-<number>`.
+- **Statuses and keys** don't depend on the type: every type uses the statuses of the project's workflow (see
+  "Workflows and statuses") and `<KEY>-<number>`. Changing a status takes the same hierarchy lock as other
+  edits, so a roll-up never reads a half-finished change.
 - **Several projects:** only issues without a parent can be in other projects, and an issue that is in other
   projects can't be given a parent until it's removed from them (the server refuses and names them).
 - **Projects:** each project uses one scheme (see above). A parent must also be in the **same
@@ -811,7 +909,7 @@ list mixes the two and `rankBetween` throws on equal neighbours. Always compare 
 
 **Roll-ups.** `rollup` on an issue is `{ done, total, estimate }` across all descendants at every
 depth, or `null` for an issue with no children. `estimate` is the sum of the descendants' estimates
-(`null` when none of them has one). The issue's own status and estimate aren't counted.
+(`null` when none of them has one). `done` counts the descendants whose status is in the Done category. The issue's own status and estimate aren't counted.
 `shared/rollup.ts` (`computeRollups`) applies the same rule on the client; the details panel and the
 List's Progress and estimate-sum columns use it so progress updates the moment something changes.
 The API's `rollup` stays authoritative.
@@ -1028,7 +1126,9 @@ hierarchy scheme (`seedDefaultProject` takes the scheme id). `createScheme` and 
 and `switchScheme` (in `project-helpers.ts`) call the schemes API; `hierarchyPath()` is the URL prefix of the default scheme's level and type routes. `freeScheme(cookie, settings?)` (in `scheme-helpers.ts`) creates a free scheme (optionally with a max depth and depth labels) and `updateScheme(cookie, id, changes)` sends a `PATCH` and returns the raw response. `server/test/project-helpers.ts` has
 `addToProject`, `removeFromProject`, `setSection`, `createSection`, `updateSection` and `deleteSection`. Issues inserted directly
 (not through the API) need a `sectionId` when they have no parent. The `createIssue` and `listIssues` helpers in `server/test/tree-helpers.ts`
-use `BRK` when no `projectId` is given. `server/db/migrations.test.ts`
+use `BRK` when no `projectId` is given. `resetDatabase()` also seeds the workflow "Default"; `defaultWorkflowId()` and `defaultStatusIds()` (`todo`, `in_progress`, `done`) return its ids,
+and `server/test/workflow-helpers.ts` has `createWorkflow`, `getWorkflow`, `addStatus`, `statusIdsByName` and `expectWorkflowsConsistent` (I20 to I22).
+Issues inserted directly need a `statusId`. `switchWorkflow` is in `project-helpers.ts`. `server/db/migrations.test.ts`
 applies the migrations to a scratch `*_migration_test` database to check data survives them.
 
 **Tree paths in tests.** An issue inserted straight into the database with a parent must also set `path` and `depth`:
@@ -1100,6 +1200,8 @@ When this is built, document the schema and permission rules in this section.
 
 ## Changelog
 
+- **Statuses and workflows (phase 1): custom statuses.** Statuses now belong to a workflow (tables `workflow`, `workflow_status`), and each project uses one (`project.workflow_id`). Workflows are managed at `/settings/workflows`, and a project's workflow is chosen when it's created or changed from the Projects page, mapping the statuses in use. Every status has a category (To do, In progress, Done) that drives progress and overdue, and items get a completed date (`issue.completed_at`). In the API, `statusId` replaces `status` on issues. Migrations `0019` to `0021` turn the three old statuses into the workflow "Default"; the old `issue.status` column is kept but no longer updated. No new dependencies. Run `npm run db:migrate`, then restart the API.
+- **Workflows phase 1: review fixes.** Board column names stay put after a redraw, long status names wrap in the column header, the list ignores a `status` filter that names a status it does not offer, a category change locks the status's items in id order, and the loading and delete messages are accurate. No schema or API change.
 - **Fix: blank cells in the List view.** Cells could disappear after an inline edit, a window resize or the first load, until the page was reloaded. The select and actions columns created their templates on every render, which made the Syncfusion wrapper clear the whole table. All templates are now created once. No new dependencies and no migration.
 - **Create dialog layout.** The create-issue dialog is wider and has two columns: project, type, summary and description on the left, the other fields on the right. They stack on narrow screens.
 - **Our own pickers.** The Syncfusion dropdowns, label input and date picker are replaced by our own `Select`, `Combobox`, `TagInput` and `DatePicker` (with `Popover`), styled with the tokens, everywhere they were used: the create dialog, the details panel, the list filters and cells, bulk edit, and the move, convert and delete-section dialogs. Syncfusion is now only used for the board, the list and the rich text editor. Removed the dependencies `@syncfusion/ej2-react-dropdowns` and `@syncfusion/ej2-react-calendars`; no new ones and no migration. Run `npm install`.

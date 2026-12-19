@@ -5,14 +5,18 @@ import type { Hierarchy } from '../../shared/hierarchy.ts'
 import type { Issue } from '../../shared/issue.ts'
 import { db } from '../db/index.ts'
 import { issue as issueTable } from '../db/schema.ts'
-import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultProjectId, defaultTypeIds, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { addToProject, createProject, removeFromProject } from '../test/project-helpers.ts'
 import { recursiveAncestors, recursiveDeeperThan, recursiveDescendants, recursiveListedIssueIds, recursiveRollups, recursiveSubtreeLevels } from '../test/recursive-tree.ts'
 import { addType, freeScheme, mapByName, typeIds } from '../test/scheme-helpers.ts'
 import { createIssue, expectTreeConsistent, getHierarchy, send, type ErrBody } from '../test/tree-helpers.ts'
 import { deeperThan, getAncestors, getRollups, getSubtree, listedIssueIds, subtreeLevels } from './queries.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
@@ -239,16 +243,16 @@ describe('E9: re-parenting while bulk edits run on the same issues', () => {
     const { cookie } = await signUp()
     const { a, b, c, d, b2, y, z, w } = await forest(cookie)
     const all = [a, b, c, d, b2, y, z, w].map((i) => i.id)
-    const bulk = (ids: string[], status: string) => post(cookie, '/api/issues/bulk', { ids, status })
+    const bulk = (ids: string[], statusId: string) => post(cookie, '/api/issues/bulk', { ids, statusId })
     for (let round = 0; round < 3; round += 1) {
       const responses = await Promise.all([
         move(cookie, a.id, { parentId: w.id }),
-        bulk(all, 'in_progress'),
+        bulk(all, statusIds.in_progress),
         move(cookie, y.id, { parentId: d.id }),
-        bulk([b.id, c.id, d.id, z.id], 'done'),
+        bulk([b.id, c.id, d.id, z.id], statusIds.done),
         patchIssue(cookie, b2.id, { parentId: y.id }),
         post(cookie, `/api/issues/${c.id}/promote`, {}),
-        bulk([a.id, w.id, y.id], 'todo'),
+        bulk([a.id, w.id, y.id], statusIds.todo),
         move(cookie, a.id, { parentId: null }),
         post(cookie, `/api/issues/${d.id}/promote`, {}),
         bulk(all, 'done'),
@@ -307,7 +311,7 @@ describe('E11: path-based queries equal the old recursive ones', () => {
     const two = { ...(await freeProject(cookie, 'TWO')) }
     const random = seeded(20261218)
     const pick = <T,>(items: T[]): T => items[Math.floor(random() * items.length)]
-    const statuses = ['todo', 'in_progress', 'done']
+    const statuses = Object.values(statusIds)
     const created: Issue[] = []
     const statusCounts: Record<number, number> = {}
     const tally = (res: Response) => {
@@ -328,7 +332,7 @@ describe('E11: path-based queries equal the old recursive ones', () => {
             projectId: f.pid,
             title: `Item ${step}`,
             typeId: f.ids.Task,
-            status: pick(statuses),
+            statusId: pick(statuses),
             estimate: Math.floor(random() * 8),
             ...(parentId ? { parentId } : {}),
           }),
@@ -356,7 +360,7 @@ describe('E11: path-based queries equal the old recursive ones', () => {
         tally(await addToProject(cookie, subject.id, otherPid))
       } else {
         const subject = pick(live)
-        tally(await post(cookie, '/api/issues/bulk', { ids: [subject.id], status: pick(statuses) }))
+        tally(await post(cookie, '/api/issues/bulk', { ids: [subject.id], statusId: pick(statuses) }))
         const extra = await db.execute<{ issue_id: string; project_id: string }>(sql`select issue_id, project_id from issue_project`)
         if (extra.rows.length > 0 && random() < 0.5) {
           const e = pick(extra.rows)

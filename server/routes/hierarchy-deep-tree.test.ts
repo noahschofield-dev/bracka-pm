@@ -2,12 +2,16 @@
 import { afterAll, beforeEach, describe, expect, it, afterEach } from 'vitest'
 import { computeRollups } from '../../shared/rollup.ts'
 import type { Issue } from '../../shared/issue.ts'
-import { api, body, closeDatabase, resetDatabase, signUp } from '../test/helpers.ts'
+import { api, body, closeDatabase, defaultStatusIds, resetDatabase, signUp } from '../test/helpers.ts'
 import { createProject } from '../test/project-helpers.ts'
 import { addType, freeScheme, levelIds, typeIds } from '../test/scheme-helpers.ts'
 import { createIssue, getHierarchy, listIssues, send, expectTreeConsistent } from '../test/tree-helpers.ts'
 
-beforeEach(resetDatabase)
+let statusIds: Awaited<ReturnType<typeof defaultStatusIds>>
+beforeEach(async () => {
+  await resetDatabase()
+  statusIds = await defaultStatusIds()
+})
 afterEach(expectTreeConsistent)
 afterAll(closeDatabase)
 
@@ -67,7 +71,7 @@ describe('E10: deep and wide trees', () => {
     for (let i = 0; i < 6; i++) {
       parent = await createIssue(cookie, { title: `L${i}`, typeId: ids.Task, parentId: parent.id, projectId: project.id })
     }
-    const done = await api(`/api/issues/${parent.id}`, { ...send('PATCH', { status: 'done' }), cookie })
+    const done = await api(`/api/issues/${parent.id}`, { ...send('PATCH', { statusId: statusIds.done }), cookie })
     expect(done.status).toBe(200)
     const issues = await listIssues(cookie, project.id)
     expect(issues.find((i) => i.id === root.id)!.rollup).toMatchObject({ done: 1, total: 6 })
